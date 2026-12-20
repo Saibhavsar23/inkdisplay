@@ -36,12 +36,16 @@ inline void checkForUpdate() {
 
   Preferences prefs;
   if (!prefs.begin("ota", false)) return;
-  // We installed this one before and aren't running it, so it was rolled back
-  if (prefs.getInt("installed", 0) == latest) {
+  // We installed this one before and aren't running it, so it was rolled back.
+  // Give it 3 tries (a power blip or RESET press during its first start counts as a fail).
+  const int MAX_TRIES = 3;
+  int tries = prefs.getInt("installed", 0) == latest ? prefs.getInt("tries", 0) : 0;
+  if (tries >= MAX_TRIES) {
     prefs.end();
-    Serial.println("That version failed last time, waiting for a newer one");
+    Serial.printf("Version %d failed %d times, waiting for a newer one\n", latest, tries);
     return;
   }
+  if (tries) Serial.printf("Version %d failed before, trying again (%d of %d)\n", latest, tries + 1, MAX_TRIES);
 
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
@@ -52,6 +56,7 @@ inline void checkForUpdate() {
   String url = String(RELEASES_URL "download/v") + latest + "/firmware.bin";
   if (updater.update(client, url) == HTTP_UPDATE_OK) {
     prefs.putInt("installed", latest);
+    prefs.putInt("tries", tries + 1);
     prefs.end();
     Serial.println("Update installed, restarting");
     ESP.restart();

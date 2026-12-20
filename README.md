@@ -38,7 +38,7 @@ The box at the bottom shows two lines from [summary.json](summary.json): a weath
 Push a change under `firmware/` to `main`. GitHub Actions builds it and publishes a release, and the board installs it at its next wake.
 
 - Check the Actions tab: if the build fails, no release is made and the board keeps what it has.
-- If new firmware crashes, hangs or can't join Wi-Fi on its first run, the board goes back to the previous one and waits for a newer release.
+- If new firmware crashes, hangs or can't join Wi-Fi on its first run, the board goes back to the previous one. It tries that version up to 3 times in all, then waits for a newer release.
 - That can't catch everything. Firmware that runs but breaks updating needs a USB upload to fix.
 - After a USB upload (version 0) the board replaces it with the latest release, unless that release is the last one it installed.
 
