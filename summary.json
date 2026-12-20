@@ -1,7 +1,17 @@
 {
   "version": 1,
   "date": "2026-12-20",
-  "generated": "2026-12-20T22:03+00:00",
-  "morning": "Overcast today, 24-40F. Run 2:30-4:30: clear, 38-40F, feels 31F; wear tights, layers, gloves, hat.",
-  "afternoon": "Storms threaten eastern US holiday travel from Tuesday. Congress sent a college sports overhaul to Trump."
+  "generated": "2026-12-20T22:07+00:00",
+  "morning": "Overcast today, 24-42F. Run 2:30-4:30: clear, 39-42F, feels 32-34F; wear tights, layers, gloves.",
+  "news": [
+    "Snow, wind and storms hit the East from Tuesday, likely snarling holiday flights and roads. Pack patience.",
+    "Congress sent Trump a college sports overhaul on athlete pay, but the Senate quit without a defense bill.",
+    "Some parents skip the free $1,000 Trump Accounts over privacy worries; eligible families may want to check."
+  ],
+  "afternoon": "Snow, wind and storms hit the East from Tuesday, likely snarling holiday flights and roads. Pack patience.",
+  "storm": {
+    "start": "2026-12-23T19:00",
+    "end": "2026-12-25T04:00",
+    "text": "Drizzle Wed eve; heavy rain Thu 3a-1p, gusts 60+ late AM. Slow commute; 2:30 run ok, windy"
+  }
 }
