@@ -1,7 +1,10 @@
 """Writes summary.json: one short weather line for the morning, one news line for the afternoon.
 
-Runs once a day in GitHub Actions. Needs the ANTHROPIC_API_KEY secret.
-Usage: python scripts/make_summary.py [--dry-run]   (--dry-run prints the prompts, no API call)
+Runs in GitHub Actions at 2 AM (weather + news), 2 PM and 8 PM (news only).
+Needs the ANTHROPIC_API_KEY secret.
+Usage: python scripts/make_summary.py [--news-only] [--dry-run]
+  --news-only  keep the saved weather line, only rewrite the news
+  --dry-run    print the prompts, no API call
 """
 
 import json
@@ -140,8 +143,11 @@ def ask(client, prompt):
 
 def main():
     cfg = json.loads((ROOT / "config.json").read_text())
-    weather = forecast(cfg)
-    prompts = {"morning": weather_prompt(weather), "afternoon": news_prompt(headlines())}
+    news_only = "--news-only" in sys.argv
+    weather = forecast(cfg)  # also gives today's local date
+    prompts = {"afternoon": news_prompt(headlines())}
+    if not news_only:
+        prompts["morning"] = weather_prompt(weather)
 
     if "--dry-run" in sys.argv:
         for name, prompt in prompts.items():
@@ -150,14 +156,19 @@ def main():
 
     import anthropic
 
+    path = ROOT / "summary.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
     summary = {
         "version": 1,
         "date": weather[0],  # the board only shows this on the same local date
         "generated": datetime.now().astimezone().isoformat(timespec="minutes"),
-        **{name: ask(client, prompt) for name, prompt in prompts.items()},
+        "morning": old.get("morning", ""),  # kept as-is on news-only runs
+        "afternoon": old.get("afternoon", ""),
     }
-    (ROOT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    for name, prompt in prompts.items():
+        summary[name] = ask(client, prompt)
+    path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
 
