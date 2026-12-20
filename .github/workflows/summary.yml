@@ -1,0 +1,40 @@
+name: Daily summary
+
+# Around 5 AM Eastern in winter, 6 AM in summer (GitHub's clock is UTC, and runs can start late)
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: summary
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install anthropic
+
+      - name: Write summary.json
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python scripts/make_summary.py
+
+      - name: Commit it
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add summary.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update daily summary"
+          git pull --rebase
+          git push

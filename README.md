@@ -1,0 +1,60 @@
+# E-paper graduation countdown
+
+Date, weather and a countdown on an Elecrow CrowPanel 5.79" (ESP32-S3, 792x272).
+The board wakes, downloads [config.json](config.json), redraws, and deep-sleeps.
+
+## Change settings (no USB needed)
+
+Edit `config.json` on the `main` branch. It applies at the next wake (GitHub caches the file for a few minutes).
+
+| Field | Notes |
+|---|---|
+| `version` | Must be `1`, or the whole file is ignored |
+| `graduation.date` | `YYYY-MM-DD` |
+| `graduation.label` | Shown as "days until ..." (up to 40 characters) |
+| `location.latitude` / `longitude` | Both required to change location |
+| `location.timezone_posix` | POSIX timezone string, not a name like `America/New_York`. A typo here gives wrong dates |
+| `refresh_minutes` | 15 to 1440 |
+| `message` | Plain ASCII, up to 80 characters. When set, it replaces the AI text in the box. `""` brings the AI text back |
+
+A missing or invalid value keeps the previous one. If the download fails, the board uses the last good copy saved in flash.
+
+## AI text box
+
+The box at the bottom shows two lines from [summary.json](summary.json): a weather and run outlook before noon, and news after noon. Its top edge shows when the screen last refreshed.
+
+- `.github/workflows/summary.yml` runs [scripts/make_summary.py](scripts/make_summary.py) once a day (around 5-6 AM Eastern) and commits `summary.json`.
+- It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude (`claude-opus-5-5`) to write the text.
+- It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
+- Run it now from the Actions tab: Daily summary > Run workflow.
+- `python scripts/make_summary.py --dry-run` prints the prompts without calling the API.
+- If the day's summary hasn't been written, the box says so instead of showing yesterday's.
+
+## Change code (no USB needed)
+
+Push a change under `firmware/` to `main`. GitHub Actions builds it and publishes a release, and the board installs it at its next wake.
+
+- Check the Actions tab: if the build fails, no release is made and the board keeps what it has.
+- If new firmware crashes, hangs or can't join Wi-Fi on its first run, the board goes back to the previous one and waits for a newer release.
+- That can't catch everything. Firmware that runs but breaks updating needs a USB upload to fix.
+- After a USB upload (version 0) the board replaces it with the latest release, unless that release is the last one it installed.
+
+## Upload firmware over USB (needed the first time)
+
+1. Copy `firmware/grad_display/secrets.h.example` to `secrets.h` in the same folder and fill in your Wi-Fi.
+2. Close the Arduino IDE Serial Monitor (it holds the COM port).
+3. Run `.\flash.ps1 COM3`, using your board's port. `.\flash.ps1` alone only compiles.
+
+Board options are in `firmware/grad_display/sketch.yaml`. Built with ESP32 core 3.3.12, GxEPD2 1.6.9, ArduinoJson 7.4.3.
+
+## Hardware notes
+
+Pins (enable 7, BUSY 48, RST 47, DC 46, CS 45, SCK 12, MOSI 11) come from a third-party project, not Elecrow documentation.
+The `GxEPD2_579_GDEY0579T93` display class is a community-confirmed match.
+
+## Security
+
+- `secrets.h` is compiled into the firmware. Never publish a `.bin` built with it.
+- Wi-Fi details saved on the board are not encrypted.
+- Anyone who can push to this repo can run code on the board, on your home network. Keep 2FA on.
+- Firmware updates verify GitHub's certificate. The config and weather downloads don't.

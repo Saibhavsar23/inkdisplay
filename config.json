@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "graduation": { "date": "2027-06-11", "label": "graduation" },
+  "location": {
+    "name": "Green Brook, NJ",
+    "latitude": 40.61,
+    "longitude": -74.49,
+    "timezone_posix": "EST5EDT,M3.2.0,M11.1.0"
+  },
+  "refresh_minutes": 60,
+  "message": ""
+}

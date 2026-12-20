@@ -1,0 +1,1 @@
+default_fqbn: esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=default,FlashSize=8M,PartitionScheme=default_8MB

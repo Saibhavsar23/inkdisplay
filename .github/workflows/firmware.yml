@@ -1,0 +1,49 @@
+name: Build firmware
+
+# Every firmware change on main becomes a release that the board installs by itself
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      ESP32_URL: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Refuse to publish Wi-Fi details
+        run: test ! -e firmware/grad_display/secrets.h
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_URL"
+          arduino-cli core install esp32:esp32@3.3.12 --additional-urls "$ESP32_URL"
+          arduino-cli lib install GxEPD2@1.6.9 ArduinoJson@7.4.3
+
+      - name: Compile
+        run: |
+          arduino-cli compile --output-dir out \
+            --build-property "compiler.cpp.extra_flags=-DFW_VERSION=${{ github.run_number }}" \
+            firmware/grad_display
+          cp out/grad_display.ino.bin out/firmware.bin
+          echo "${{ github.run_number }}" > out/version.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" out/firmware.bin out/version.txt \
+            --title "Firmware ${{ github.run_number }}" --notes "Built from ${{ github.sha }}" --latest
