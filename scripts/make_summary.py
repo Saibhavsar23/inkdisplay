@@ -1,7 +1,7 @@
 """Writes summary.json for the display:
   morning - one weather/run line, shown before noon (written at the 2 AM run only)
   news    - three short news stories, shown after noon, one per hourly refresh
-  storm   - a short description of the next rain/snow event, for the right-hand box
+  storm   - a short, weather-only description of the next rain/snow event, for the right-hand box
 
 Runs in GitHub Actions at 2 AM (everything), 2 PM and 8 PM (news + storm).
 Needs the ANTHROPIC_API_KEY secret.
@@ -15,7 +15,7 @@ import re
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,8 +137,9 @@ def storm_prompt(data, event):
         f"It is now {data['current']['time']} local time in New Jersey. Hourly forecast for the next "
         f"rain/snow event (each value covers the hour before its time):\n" + "\n".join(rows) + "\n\n"
         "The screen already shows the type, the start and end times, the total amount and the chance, "
-        "so don't repeat those. Say what this storm will be like: how it builds, when it is heaviest, "
-        "and its likely effects (roads, commute, a 2:30 PM run, wind)."
+        "so don't repeat those. Describe only the weather itself: how it builds, when it is heaviest, "
+        "wind, and any change in type or temperature. No advice and nothing about activities, "
+        "travel, commutes or running."
     )
 
 
@@ -272,7 +273,9 @@ def main():
     summary = {
         "version": 1,
         "date": data["current"]["time"][:10],  # the board only shows this on the same local date
-        "generated": datetime.now().astimezone().isoformat(timespec="minutes"),
+        # local time at the display's location; the board shows it as "AI summary 5:07 PM"
+        "generated": datetime.now(timezone(timedelta(seconds=data["utc_offset_seconds"])))
+                     .isoformat(timespec="minutes"),
         "morning": ask(client, prompts["morning"], MAX_CHARS) if not news_only else old.get("morning", ""),
         "news": news,
         "afternoon": news[0] if news else "",  # for firmware v2 and older

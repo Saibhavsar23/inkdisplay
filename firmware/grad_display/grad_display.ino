@@ -337,6 +337,29 @@ void wrapLines(const String &text, int maxW, String lines[], int n) {
   }
 }
 
+// 17, 5 -> "5:05 PM"
+String fmtClock(int h, int m) {
+  char out[12];
+  snprintf(out, sizeof(out), "%d:%02d %s", h % 12 ? h % 12 : 12, m, h < 12 ? "AM" : "PM");
+  return out;
+}
+
+// summary.json's "generated" time ("2026-12-20T17:07-05:00", local) as "5:07 PM",
+// or "Sat 5:07 PM" if it wasn't today
+String aiTimeLabel(const Summary &s, bool haveTime, struct tm now) {
+  int y, mo, d, h, mi;
+  if (sscanf(s.generated.c_str(), "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return "";
+  String out = fmtClock(h, mi);
+  if (haveTime && (y != now.tm_year + 1900 || mo != now.tm_mon + 1 || d != now.tm_mday)) {
+    struct tm t = {};
+    t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d; t.tm_hour = 12;
+    mktime(&t);
+    static const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    out = String(days[t.tm_wday]) + " " + out;
+  }
+  return out;
+}
+
 // 14 -> "2 PM"
 String fmtHour(int h) {
   h = ((h % 24) + 24) % 24;
@@ -363,10 +386,10 @@ const char* precipType(const Storm &s) {
   return "Rain";
 }
 
-// "0.35 in", "1.2 in snow", "0.20 in + 1.0 in snow", or "" if too little to measure
+// "0.35 in rain", "1.2 in snow", "1.72 in rain + 0.1 in snow", or "" if too little to measure
 String precipAmount(const Storm &s) {
   String out;
-  if (s.rain >= 0.01) out = String(s.rain, 2) + " in";
+  if (s.rain >= 0.01) out = String(s.rain, 2) + " in rain";
   if (s.snow >= 0.05) {
     if (out.length()) out += " + ";
     out += String(s.snow, 1) + " in snow";
@@ -430,26 +453,22 @@ void drawPrecip(const Weather &w, const String &aiText, int cx, int maxW) {
     return;
   }
 
-  // Line 1: what and which day. Line 2: from - to. Line 3: how long, how much, chance.
-  drawFitted(String(precipType(s)) + ", " + dayLabel(w, s.startDay, false), cx, 76, maxW,
+  // Line 1: what and which day. Line 2: from - to. Lines 3-4: how long, chance, how much.
+  drawFitted(String(precipType(s)) + ", " + dayLabel(w, s.startDay, false), cx, 67, maxW,
              &FreeSansBold12pt7b, &FreeSansBold9pt7b);
   bool now = s.startDay == 0 && s.startHour <= w.hour;
   String from = now ? "Now" : fmtHour(s.startHour);
   String to = fmtHour(s.endHour);
   if (s.endDay != s.startDay) to = dayLabel(w, s.endDay, true) + " " + to;
-  drawFitted(from + " - " + to, cx, 98, maxW, &FreeSans12pt7b, &FreeSans9pt7b);
+  drawFitted(from + " - " + to, cx, 89, maxW, &FreeSans12pt7b, &FreeSans9pt7b);
 
   int length = (s.endDay * 24 + s.endHour) - (s.startDay * 24 + s.startHour);
-  String facts = String(length) + (length == 1 ? " hr" : " hrs");
-  String amount = precipAmount(s);
-  if (amount.length()) facts += ", " + amount;
   display.setFont(&FreeSans9pt7b);
-  String withChance = facts + ", " + String(s.chance) + "%";
-  if (textWidth(withChance) <= maxW) facts = withChance;  // rain + snow amounts may need the room
-  drawFitted(facts, cx, 118, maxW, &FreeSans9pt7b, &FreeSans9pt7b);
+  drawCentered(String(length) + (length == 1 ? " hour, " : " hours, ") + String(s.chance) + "% chance", cx, 108);
+  String amount = precipAmount(s);
+  drawFitted(amount.length() ? amount : String("Light amounts"), cx, 126, maxW, &FreeSans9pt7b, &FreeSans9pt7b);
 
   // Below: the AI description, or plain facts if there isn't one for this storm
-  display.setFont(&FreeSans9pt7b);
   String lines[4];
   if (aiText.length()) {
     wrapLines(aiText, maxW, lines, 4);
@@ -457,16 +476,17 @@ void drawPrecip(const Weather &w, const String &aiText, int cx, int maxW) {
     if (s.peak >= 0.02) lines[0] = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour);
     if (s.gust >= 25) lines[1] = "Gusts to " + String(s.gust) + " mph";
   }
-  for (int k = 0; k < 4; k++) drawCentered(lines[k], cx, 138 + k * 18);
+  display.drawFastHLine(cx - 40, 134, 80, GxEPD_BLACK);
+  for (int k = 0; k < 4; k++) drawCentered(lines[k], cx, 151 + k * 17);
 }
 
 void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxText,
-                const String &stormText) {
+                const String &stormText, const String &aiTime) {
   // Three columns: weather 20-380, countdown 380-540, rain/snow 540-772
   const int WX = 125, WW = 210;        // weather: center and width of the left part
   const int CX = 460, CW = 150;        // countdown
   const int PX = 656, PW = 220;        // rain/snow
-  const int DATE_Y = 38, RULE_Y = 52;
+  const int DATE_Y = 34, RULE_Y = 44;
   const int BIG_Y = 124;  // temperature and day count
   const int MID_Y = 157, LOW_Y = 190;
   const int BOX_Y = 204;  // top edge of the text box
@@ -480,8 +500,8 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     display.setTextColor(GxEPD_BLACK);
     display.setTextSize(1);
 
-    // Date (top, full width)
-    display.setFont(&FreeSansBold24pt7b);
+    // Date (top left), and on the right when the screen and the AI summary were last updated
+    display.setFont(&FreeSansBold18pt7b);
     char buf[48];
     if (haveTime) {
       char md[32];
@@ -490,7 +510,11 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     } else {
       strcpy(buf, "Date unavailable");
     }
-    drawCentered(buf, 396, DATE_Y);
+    display.setCursor(20, DATE_Y);
+    display.print(buf);
+    display.setFont(&FreeSans9pt7b);
+    if (haveTime) drawRight("Updated " + fmtClock(now.tm_hour, now.tm_min), 772, 18);
+    if (aiTime.length()) drawRight("AI summary " + aiTime, 772, 38);
     display.drawFastHLine(20, RULE_Y, 752, GxEPD_BLACK);
     display.drawFastVLine(380, RULE_Y + 8, BOX_Y - RULE_Y - 16, GxEPD_BLACK);
     display.drawFastVLine(540, RULE_Y + 8, BOX_Y - RULE_Y - 16, GxEPD_BLACK);
@@ -583,20 +607,8 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     // Rain/snow (right)
     drawPrecip(w, stormText, PX, PW);
 
-    // Text box (bottom, full width), with the update time on its top edge
-    int ruleEnd = 772;
-    if (haveTime) {
-      char updated[32];
-      int h12 = now.tm_hour % 12 ? now.tm_hour % 12 : 12;
-      snprintf(updated, sizeof(updated), "Updated %d:%02d %s", h12, now.tm_min,
-               now.tm_hour < 12 ? "AM" : "PM");
-      display.setFont(&FreeSans9pt7b);
-      int uw = textWidth(updated);
-      display.setCursor(772 - uw, BOX_Y + 5);
-      display.print(updated);
-      ruleEnd = 772 - uw - 10;
-    }
-    display.drawFastHLine(20, BOX_Y, ruleEnd - 20, GxEPD_BLACK);
+    // Text box (bottom, full width)
+    display.drawFastHLine(20, BOX_Y, 752, GxEPD_BLACK);
 
     display.setFont(&FreeSans12pt7b);
     String lines[2];
@@ -674,7 +686,7 @@ void setup() {
   SPI.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS);
   display.init(115200);
 
-  drawScreen(haveTime, now, w, boxText, stormTextFor(w, summary));
+  drawScreen(haveTime, now, w, boxText, stormTextFor(w, summary), aiTimeLabel(summary, haveTime, now));
   display.hibernate();
   esp_ota_mark_app_valid_cancel_rollback();  // got this far, so keep this firmware
   sleepMinutes(config.refreshMinutes);
