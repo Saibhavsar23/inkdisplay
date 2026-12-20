@@ -1,21 +1,27 @@
-"""Writes summary.json: one short weather line for the morning, one news line for the afternoon.
+"""Writes summary.json for the display:
+  morning - one weather/run line, shown before noon (written at the 2 AM run only)
+  news    - three short news stories, shown after noon, one per hourly refresh
+  storm   - a short description of the next rain/snow event, for the right-hand box
 
-Runs in GitHub Actions at 2 AM (weather + news), 2 PM and 8 PM (news only).
+Runs in GitHub Actions at 2 AM (everything), 2 PM and 8 PM (news + storm).
 Needs the ANTHROPIC_API_KEY secret.
 Usage: python scripts/make_summary.py [--news-only] [--dry-run]
-  --news-only  keep the saved weather line, only rewrite the news
+  --news-only  keep the saved morning line, rewrite news and storm
   --dry-run    print the prompts, no API call
 """
 
 import json
+import re
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MAX_CHARS = 110  # two lines on the display, with room to spare
+MAX_CHARS = 110  # two lines in the bottom box
+STORM_CHARS = 90  # four short lines in the rain/snow box
+NEWS_COUNT = 3
 RUN_HOURS = (14, 15, 16)  # forecast hours that cover a 2:30-4:30 PM run
 FEEDS = [
     "https://feeds.npr.org/1001/rss.xml",
@@ -44,11 +50,17 @@ def forecast(cfg):
     url = (
         "https://api.open-meteo.com/v1/forecast"
         f"?latitude={loc['latitude']}&longitude={loc['longitude']}"
-        "&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m"
+        "&current=temperature_2m"
+        "&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,"
+        "rain,showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m"
         "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
-        "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=1"
+        "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
+        "&timezone=auto&forecast_days=7"
     )
-    data = json.loads(get(url))
+    return json.loads(get(url))
+
+
+def weather_text(data):
     d, h = data["daily"], data["hourly"]
     lines = [
         f"Today: {describe(d['weather_code'][0])}, high {round(d['temperature_2m_max'][0])}F, "
@@ -61,7 +73,73 @@ def forecast(cfg):
             f"(feels like {round(h['apparent_temperature'][i])}F), {describe(h['weather_code'][i])}, "
             f"rain chance {h['precipitation_probability'][i]}%, wind {round(h['wind_speed_10m'][i])} mph."
         )
-    return h["time"][0][:10], "\n".join(lines)
+    return "\n".join(lines)
+
+
+def is_wet(h, i):
+    """Same rule as the board: measurable with 30%+ chance, or 70%+ chance."""
+    pct = h["precipitation_probability"][i] or 0
+    amount = h["precipitation"][i] or 0
+    return (amount > 0 and pct >= 30) or pct >= 70
+
+
+def find_event(data):
+    """The next rain/snow that touches 5 AM-8 PM, stretched to its full length.
+    Same steps as findEvent() on the board. Each hourly value covers the hour before it."""
+    h = data["hourly"]
+    now = data["current"]["time"][:13]  # "2026-12-20T13"
+    first = next((i for i, t in enumerate(h["time"]) if t[:13] > now), None)
+    if first is None:
+        return None
+    n = len(h["time"])
+    trigger = next((i for i in range(first, n)
+                    if 6 <= int(h["time"][i][11:13]) <= 20 and is_wet(h, i)), None)
+    if trigger is None:
+        return None
+    start = end = trigger
+    dry, k = 0, trigger - 1
+    while k >= first:  # back, allowing gaps of up to 3 dry hours
+        if is_wet(h, k):
+            start, dry = k, 0
+        else:
+            dry += 1
+            if dry > 3:
+                break
+        k -= 1
+    dry, k = 0, trigger + 1
+    while k < n:  # forward
+        if is_wet(h, k):
+            end, dry = k, 0
+        else:
+            dry += 1
+            if dry > 3:
+                break
+        k += 1
+    begins = datetime.fromisoformat(h["time"][start]) - timedelta(hours=1)
+    return {"start": begins.isoformat(timespec="minutes"), "end": h["time"][end],
+            "first": start, "last": end}
+
+
+def storm_prompt(data, event):
+    h = data["hourly"]
+    rows = []
+    for i in range(event["first"], event["last"] + 1):
+        rows.append(
+            f"{h['time'][i]}: {h['precipitation'][i]} in (rain {h['rain'][i] + h['showers'][i]:.3f}, "
+            f"snow {h['snowfall'][i]}), chance {h['precipitation_probability'][i]}%, "
+            f"{describe(h['weather_code'][i])}, {round(h['temperature_2m'][i])}F, "
+            f"wind {round(h['wind_speed_10m'][i])} mph gusting {round(h['wind_gusts_10m'][i])}"
+        )
+    return (
+        f"Your reply is shown as-is in a small box on a black-and-white e-paper screen. "
+        f"Reply in at most {STORM_CHARS} characters. Plain ASCII only: no emoji, no markdown, "
+        "no quotation marks, no degree symbol.\n\n"
+        f"It is now {data['current']['time']} local time in New Jersey. Hourly forecast for the next "
+        f"rain/snow event (each value covers the hour before its time):\n" + "\n".join(rows) + "\n\n"
+        "The screen already shows the type, the start and end times, the total amount and the chance, "
+        "so don't repeat those. Say what this storm will be like: how it builds, when it is heaviest, "
+        "and its likely effects (roads, commute, a 2:30 PM run, wind)."
+    )
 
 
 def headlines():
@@ -83,15 +161,15 @@ def headlines():
 
 
 STYLE = (
-    f"Your reply is shown as-is on a small black-and-white e-paper screen. "
-    f"Reply with one or two short sentences, at most {MAX_CHARS} characters in total. "
+    "Your reply is shown as-is on a small black-and-white e-paper screen. "
     "Plain ASCII only: no emoji, no markdown, no quotation marks, no degree symbol (write 45F)."
 )
 
 
-def weather_prompt(weather):
+def weather_prompt(text):
     return (
-        f"{STYLE}\n\nForecast for {weather[0]}:\n{weather[1]}\n\n"
+        f"{STYLE} Reply with one or two short sentences, at most {MAX_CHARS} characters in total.\n\n"
+        f"Today's forecast:\n{text}\n\n"
         "Say what today's weather is like, then what it will be like for a run between "
         "2:30 and 4:30 PM, with a few words on what to wear for the run."
     )
@@ -100,7 +178,10 @@ def weather_prompt(weather):
 def news_prompt(news):
     return (
         f"{STYLE}\n\nToday's headlines:\n{news}\n\n"
-        "Summarize the one or two most important stories for a reader in New Jersey, USA."
+        f"Pick the {NEWS_COUNT} most important separate stories for a reader in New Jersey, USA. "
+        f"Write each as one or two short sentences of at most {MAX_CHARS} characters, saying what "
+        f"happened and why it matters. Put each story on its own line: exactly {NEWS_COUNT} lines, "
+        "no numbering, no blank lines."
     )
 
 
@@ -112,44 +193,72 @@ def to_ascii(text):
     return " ".join("".join(c for c in text if 32 <= ord(c) < 127).split()).strip('" ')
 
 
-def shorten(text):
-    if len(text) <= MAX_CHARS:
+def shorten(text, limit):
+    if len(text) <= limit:
         return text
-    return text[: MAX_CHARS - 3].rsplit(" ", 1)[0] + "..."
+    return text[: limit - 3].rsplit(" ", 1)[0] + "..."
 
 
-def ask(client, prompt):
+def call(client, messages):
+    response = client.beta.messages.create(
+        model="claude-opus-5-5",
+        max_tokens=16000,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        output_config={"effort": "low"},
+        messages=messages,
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError("the model declined this request")
+    return response, "".join(b.text for b in response.content if b.type == "text")
+
+
+def ask(client, prompt, limit):
+    """One piece of text, at most `limit` characters (one rewrite if too long)."""
     messages = [{"role": "user", "content": prompt}]
-    for _ in range(2):  # second try only if the first was too long
-        response = client.beta.messages.create(
-            model="claude-opus-5-5",
-            max_tokens=16000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            output_config={"effort": "low"},
-            messages=messages,
-        )
-        if response.stop_reason == "refusal":
-            raise RuntimeError("the model declined this request")
-        text = to_ascii("".join(b.text for b in response.content if b.type == "text"))
-        if len(text) <= MAX_CHARS:
+    for _ in range(2):
+        response, raw = call(client, messages)
+        text = to_ascii(raw)
+        if len(text) <= limit:
             return text
         messages += [
             {"role": "assistant", "content": response.content},
-            {"role": "user", "content": f"That is {len(text)} characters. Rewrite it in at most {MAX_CHARS}."},
+            {"role": "user", "content": f"That is {len(text)} characters. Rewrite it in at most {limit}."},
         ]
-    return shorten(text)
+    return shorten(text, limit)
+
+
+def ask_stories(client, prompt):
+    """NEWS_COUNT stories, one per line, each at most MAX_CHARS."""
+    messages = [{"role": "user", "content": prompt}]
+    for _ in range(2):
+        response, raw = call(client, messages)
+        stories = [re.sub(r"^(?:[-*]|\d+[.)])\s+", "", to_ascii(line)) for line in raw.splitlines()]
+        stories = [s for s in stories if s]
+        too_long = [s for s in stories if len(s) > MAX_CHARS]
+        if len(stories) == NEWS_COUNT and not too_long:
+            return stories
+        messages += [
+            {"role": "assistant", "content": response.content},
+            {"role": "user", "content": f"I need exactly {NEWS_COUNT} lines, each at most {MAX_CHARS} "
+                                        "characters. Rewrite them."},
+        ]
+    return [shorten(s, MAX_CHARS) for s in stories[:NEWS_COUNT]]
 
 
 def main():
     cfg = json.loads((ROOT / "config.json").read_text())
     news_only = "--news-only" in sys.argv
-    weather = forecast(cfg)  # also gives today's local date
-    prompts = {"afternoon": news_prompt(headlines())}
+    data = forecast(cfg)
+    event = find_event(data)
+    prompts = {"news": news_prompt(headlines())}
+    if event:
+        prompts["storm"] = storm_prompt(data, event)
     if not news_only:
-        prompts["morning"] = weather_prompt(weather)
+        prompts["morning"] = weather_prompt(weather_text(data))
 
     if "--dry-run" in sys.argv:
+        print("Next event:", event)
         for name, prompt in prompts.items():
             print(f"===== {name} =====\n{prompt}\n")
         return
@@ -159,15 +268,19 @@ def main():
     path = ROOT / "summary.json"
     old = json.loads(path.read_text()) if path.exists() else {}
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+    news = ask_stories(client, prompts["news"])
     summary = {
         "version": 1,
-        "date": weather[0],  # the board only shows this on the same local date
+        "date": data["current"]["time"][:10],  # the board only shows this on the same local date
         "generated": datetime.now().astimezone().isoformat(timespec="minutes"),
-        "morning": old.get("morning", ""),  # kept as-is on news-only runs
-        "afternoon": old.get("afternoon", ""),
+        "morning": ask(client, prompts["morning"], MAX_CHARS) if not news_only else old.get("morning", ""),
+        "news": news,
+        "afternoon": news[0] if news else "",  # for firmware v2 and older
+        "storm": None,
     }
-    for name, prompt in prompts.items():
-        summary[name] = ask(client, prompt)
+    if event:
+        summary["storm"] = {"start": event["start"], "end": event["end"],
+                            "text": ask(client, prompts["storm"], STORM_CHARS)}
     path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 

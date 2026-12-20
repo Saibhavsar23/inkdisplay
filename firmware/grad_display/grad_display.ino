@@ -11,6 +11,7 @@
 #include <SPI.h>
 #include <GxEPD2_BW.h>
 #include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSans18pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
@@ -44,25 +45,39 @@ GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
 
 Config config;
 
-// Rain/snow during one day's daytime hours (5 AM to 8 PM)
-struct Precip {
+const int FORECAST_DAYS = 7;
+const int NO_DATA = -999;
+
+// One hour of the forecast. Each value covers the hour BEFORE its time
+// (the 3 PM entry is rain from 2 to 3 PM).
+struct Hour {
+  int8_t day, hour;  // day 0 = today
+  uint8_t chance, code;
+  float amount, rain, snow, temp, gust;  // inches, inches, inches, F, mph
+};
+Hour hours[FORECAST_DAYS * 24];
+int hourCount = 0;
+
+// The next rain/snow event that touches 5 AM-8 PM, from its first to its last wet hour
+struct Storm {
   bool found = false;
-  int startHour = 0, endHour = 0;  // clock hours, e.g. 14 and 16 means 2 PM to 4 PM
-  int chance = 0;                  // highest chance in that window, %
-  float rain = 0, snow = 0;        // inches
-  bool storm = false, ice = false, snowCode = false;
+  int startDay = 0, startHour = 0, endDay = 0, endHour = 0;  // clock times it starts and stops
+  int chance = 0;                  // highest chance, %
+  float rain = 0, snow = 0;        // totals, inches
+  int gust = 0;                    // strongest gust, mph
+  int peakDay = 0, peakHour = 0;   // hour with the most rain/snow (start of that hour)
+  float peak = 0;
+  bool thunder = false, ice = false, snowCode = false;
   float tempSum = 0;
   int hours = 0;
 };
 
-const int FORECAST_DAYS = 7;
-
 struct Weather {
   bool ok = false;
   int temp = 0, hi = 0, lo = 0, code = 0;
-  int hiHour = 0, loHour = 0;             // when today's high and low happen
-  int at7 = -999, at14 = -999, at17 = -999;  // today's temperature at 7 AM, 2 PM, 5 PM
-  Precip days[FORECAST_DAYS];             // [0] = rest of today, [1] = tomorrow, ...
+  int at7 = NO_DATA, at14 = NO_DATA, at17 = NO_DATA;  // today's temperature at 7 AM, 2 PM, 5 PM
+  int runTemp = NO_DATA, runCode = 0, runChance = 0;  // tomorrow at 2:30 PM
+  Storm storm;
   int weekday = 0;                        // today, 0 = Sunday
   // Local date and time as reported by the weather API (a backup for the time servers)
   int year = 0, month = 0, day = 0, hour = 12, minute = 0;
@@ -129,8 +144,9 @@ Weather fetchWeather() {
   String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(config.latitude, 2) +
                "&longitude=" + String(config.longitude, 2) +
                "&current=temperature_2m,weather_code"
-               "&hourly=temperature_2m,precipitation_probability,precipitation,rain,showers,snowfall,weather_code"
-               "&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=auto"
+               "&hourly=temperature_2m,precipitation_probability,precipitation,rain,showers,snowfall,"
+               "weather_code,wind_gusts_10m"
+               "&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto"
                "&forecast_days=" + String(FORECAST_DAYS);
   if (!http.begin(client, url)) return w;
   if (http.GET() == 200) {
@@ -153,50 +169,101 @@ Weather fetchWeather() {
   return w;
 }
 
-// Each hourly value covers the hour BEFORE its time (the 3 PM value is 2-3 PM rain).
+// Copy the hourly forecast into hours[], and work out today's and tomorrow's numbers
 void readHourly(JsonObject hourly, Weather &w) {
   JsonArray time = hourly["time"], temp = hourly["temperature_2m"];
   JsonArray chance = hourly["precipitation_probability"], total = hourly["precipitation"];
   JsonArray rain = hourly["rain"], showers = hourly["showers"], snow = hourly["snowfall"];
-  JsonArray code = hourly["weather_code"];
-  float hiT = -1000, loT = 1000;
+  JsonArray code = hourly["weather_code"], gust = hourly["wind_gusts_10m"];
+  float hiT = -1000, loT = 1000, run14 = -1000, run15 = -1000;
   String date;
   int day = -1;
+  hourCount = 0;
   for (size_t i = 0; i < time.size(); i++) {
     String ts = time[i] | "";
     if (ts.length() < 13) continue;
     if (ts.substring(0, 10) != date) { date = ts.substring(0, 10); day++; }
     if (day >= FORECAST_DAYS) break;
-    int hour = ts.substring(11, 13).toInt();
-    float t = temp[i] | -1000.0f;
+    Hour &h = hours[hourCount++];
+    h.day = day;
+    h.hour = ts.substring(11, 13).toInt();
+    h.chance = chance[i] | 0;
+    h.code = code[i] | 0;
+    h.amount = total[i] | 0.0f;
+    h.rain = (rain[i] | 0.0f) + (showers[i] | 0.0f);
+    h.snow = snow[i] | 0.0f;
+    h.temp = temp[i] | -1000.0f;
+    h.gust = gust[i] | 0.0f;
 
-    if (day == 0 && t > -1000) {
-      if (hour == 7) w.at7 = lroundf(t);
-      if (hour == 14) w.at14 = lroundf(t);
-      if (hour == 17) w.at17 = lroundf(t);
-      if (t > hiT) { hiT = t; w.hiHour = hour; }
-      if (t < loT) { loT = t; w.loHour = hour; }
+    if (h.temp > -1000 && day == 0) {
+      if (h.hour == 7) w.at7 = lroundf(h.temp);
+      if (h.hour == 14) w.at14 = lroundf(h.temp);
+      if (h.hour == 17) w.at17 = lroundf(h.temp);
+      hiT = max(hiT, h.temp);
+      loT = min(loT, h.temp);
     }
-
-    // Daytime is 5 AM to 8 PM; today, only hours that haven't finished yet
-    if (hour < 6 || hour > 20 || (day == 0 && hour <= w.hour)) continue;
-    int pct = chance[i] | 0;
-    float amount = total[i] | 0.0f;
-    bool wet = (amount > 0 && pct >= 30) || pct >= 70;
-    if (!wet) continue;
-    Precip &p = w.days[day];
-    if (!p.found) { p.found = true; p.startHour = hour - 1; }
-    p.endHour = hour;
-    p.chance = max(p.chance, pct);
-    p.rain += (rain[i] | 0.0f) + (showers[i] | 0.0f);
-    p.snow += snow[i] | 0.0f;
-    int c = code[i] | 0;
-    if (c >= 95) p.storm = true;
-    if (c == 56 || c == 57 || c == 66 || c == 67) p.ice = true;
-    if ((c >= 71 && c <= 77) || c == 85 || c == 86) p.snowCode = true;
-    if (t > -1000) { p.tempSum += t; p.hours++; }
+    if (day == 1) {  // tomorrow's 2:30 PM run
+      if (h.hour == 14) run14 = h.temp;
+      if (h.hour == 15) { run15 = h.temp; w.runCode = h.code; }
+      if (h.hour >= 15 && h.hour <= 17) w.runChance = max(w.runChance, (int)h.chance);  // 2-5 PM
+    }
   }
   if (hiT > -1000) { w.hi = lroundf(hiT); w.lo = lroundf(loT); }
+  if (run14 > -1000 && run15 > -1000) w.runTemp = lroundf((run14 + run15) / 2);  // halfway = 2:30
+  findStorm(w);
+}
+
+// Same rule as scripts/make_summary.py: measurable with a 30%+ chance, or a 70%+ chance
+bool isWet(const Hour &h) {
+  return (h.amount > 0 && h.chance >= 30) || h.chance >= 70;
+}
+
+// The next wet hour between 5 AM and 8 PM, then stretch back and forward to the whole
+// event, allowing dry gaps of up to 3 hours. Also in scripts/make_summary.py: keep them alike.
+void findStorm(Weather &w) {
+  int first = 0;  // first hour that hasn't finished yet
+  while (first < hourCount && hours[first].day == 0 && hours[first].hour <= w.hour) first++;
+  int trigger = first;
+  while (trigger < hourCount &&
+         !(hours[trigger].hour >= 6 && hours[trigger].hour <= 20 && isWet(hours[trigger]))) trigger++;
+  if (trigger >= hourCount) return;
+
+  int start = trigger, end = trigger, dry = 0;
+  for (int k = trigger - 1; k >= first; k--) {
+    if (isWet(hours[k])) { start = k; dry = 0; }
+    else if (++dry > 3) break;
+  }
+  dry = 0;
+  for (int k = trigger + 1; k < hourCount; k++) {
+    if (isWet(hours[k])) { end = k; dry = 0; }
+    else if (++dry > 3) break;
+  }
+
+  Storm &s = w.storm;
+  s.found = true;
+  s.startDay = hours[start].day;
+  s.startHour = hours[start].hour - 1;  // the entry covers the hour before
+  if (s.startHour < 0) { s.startHour = 23; s.startDay--; }
+  s.endDay = hours[end].day;
+  s.endHour = hours[end].hour;
+  for (int k = start; k <= end; k++) {
+    const Hour &h = hours[k];
+    if (!isWet(h)) continue;
+    s.chance = max(s.chance, (int)h.chance);
+    s.rain += h.rain;
+    s.snow += h.snow;
+    s.gust = max(s.gust, (int)lroundf(h.gust));
+    if (h.amount > s.peak) {
+      s.peak = h.amount;
+      s.peakDay = h.day;
+      s.peakHour = h.hour - 1;
+      if (s.peakHour < 0) { s.peakHour = 23; s.peakDay--; }
+    }
+    if (h.code >= 95) s.thunder = true;
+    if (h.code == 56 || h.code == 57 || h.code == 66 || h.code == 67) s.ice = true;
+    if ((h.code >= 71 && h.code <= 77) || h.code == 85 || h.code == 86) s.snowCode = true;
+    if (h.temp > -1000) { s.tempSum += h.temp; s.hours++; }
+  }
 }
 
 struct tm gradDate() {
@@ -244,10 +311,10 @@ void drawFitted(String s, int cx, int y, int maxW, const GFXfont *big, const GFX
   drawCentered(s, cx, y);
 }
 
-// Word-wrap text onto two lines of the current font; "..." if it doesn't all fit
-void splitTwoLines(const String &text, int maxW, String &l1, String &l2) {
-  l1 = ""; l2 = "";
-  String *cur = &l1;
+// Word-wrap text onto up to n lines of the current font; "..." if it doesn't all fit
+void wrapLines(const String &text, int maxW, String lines[], int n) {
+  for (int k = 0; k < n; k++) lines[k] = "";
+  int line = 0;
   int i = 0;
   while (i < (int)text.length()) {
     int sp = text.indexOf(' ', i);
@@ -255,17 +322,17 @@ void splitTwoLines(const String &text, int maxW, String &l1, String &l2) {
     String word = text.substring(i, sp);
     i = sp + 1;
     if (!word.length()) continue;
-    String trial = cur->length() ? *cur + " " + word : word;
-    if (textWidth(trial) <= maxW) { *cur = trial; continue; }
-    if (cur == &l1 && l1.length()) {  // start the second line
-      cur = &l2;
-      trial = word;
-      if (textWidth(word) <= maxW) { l2 = word; continue; }
+    String &cur = lines[line];
+    String trial = cur.length() ? cur + " " + word : word;
+    if (textWidth(trial) <= maxW) { cur = trial; continue; }
+    if (line < n - 1 && cur.length() && textWidth(word) <= maxW) {  // start the next line
+      lines[++line] = word;
+      continue;
     }
-    *cur = trial;  // out of room: cut this line off
-    while (cur->length() && textWidth(*cur + "...") > maxW) cur->remove(cur->length() - 1);
-    cur->trim();
-    *cur += "...";
+    cur = trial;  // out of room: cut this line off
+    while (cur.length() && textWidth(cur + "...") > maxW) cur.remove(cur.length() - 1);
+    cur.trim();
+    cur += "...";
     return;
   }
 }
@@ -285,43 +352,76 @@ void drawRight(const String &s, int x, int y) {
   display.print(s);
 }
 
-const char* precipType(const Precip &p) {
-  if (p.storm) return "Storms";
-  if (p.ice) return "Freezing rain";
-  bool snow = p.snow >= 0.05 || p.snowCode;
-  bool rain = p.rain >= 0.01;
+const char* precipType(const Storm &s) {
+  if (s.thunder) return "Storms";
+  if (s.ice) return "Freezing rain";
+  bool snow = s.snow >= 0.05 || s.snowCode;
+  bool rain = s.rain >= 0.01;
   if (snow && rain) return "Rain & snow";
   if (snow) return "Snow";
-  if (!rain && p.hours && p.tempSum / p.hours <= 32) return "Snow";  // only a chance given: guess by temperature
+  if (!rain && s.hours && s.tempSum / s.hours <= 32) return "Snow";  // only a chance given: guess by temperature
   return "Rain";
 }
 
 // "0.35 in", "1.2 in snow", "0.20 in + 1.0 in snow", or "" if too little to measure
-String precipAmount(const Precip &p) {
-  String s;
-  if (p.rain >= 0.01) s = String(p.rain, 2) + " in";
-  if (p.snow >= 0.05) {
-    if (s.length()) s += " + ";
-    s += String(p.snow, 1) + " in snow";
+String precipAmount(const Storm &s) {
+  String out;
+  if (s.rain >= 0.01) out = String(s.rain, 2) + " in";
+  if (s.snow >= 0.05) {
+    if (out.length()) out += " + ";
+    out += String(s.snow, 1) + " in snow";
   }
-  return s;
+  return out;
 }
 
-const char* dayName(int weekday) {
+const char* dayName(int weekday, bool shortName) {
   static const char* names[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-  return names[((weekday % 7) + 7) % 7];
+  static const char* shorts[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  int d = ((weekday % 7) + 7) % 7;
+  return shortName ? shorts[d] : names[d];
 }
 
-// Right box: the next rain or snow between 5 AM and 8 PM, with details
-void drawPrecip(const Weather &w, int cx, int maxW) {
+// "Today", "Tomorrow", or "Wednesday" (short: "Wed")
+String dayLabel(const Weather &w, int day, bool shortName) {
+  if (day == 0) return "Today";
+  if (day == 1) return shortName ? "Tmrw" : "Tomorrow";
+  return dayName(w.weekday + day, shortName);
+}
+
+// Local time of a forecast day + hour, for comparing with the times in summary.json
+time_t forecastTime(const Weather &w, int day, int hour) {
+  struct tm t = {};
+  t.tm_year = w.year - 1900; t.tm_mon = w.month - 1; t.tm_mday = w.day + day;
+  t.tm_hour = hour; t.tm_isdst = -1;
+  return mktime(&t);
+}
+
+time_t parseTime(const String &s) {  // "2026-12-23T19:00"
+  struct tm t = {};
+  if (sscanf(s.c_str(), "%d-%d-%dT%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min) != 5) return 0;
+  t.tm_year -= 1900; t.tm_mon -= 1; t.tm_isdst = -1;
+  return mktime(&t);
+}
+
+// The AI write-up from summary.json, if it's about the same storm the board found
+String stormTextFor(const Weather &w, const Summary &summary) {
+  if (!w.ok || !w.storm.found || !summary.stormText.length()) return "";
+  time_t aiStart = parseTime(summary.stormStart), aiEnd = parseTime(summary.stormEnd);
+  time_t start = forecastTime(w, w.storm.startDay, w.storm.startHour);
+  time_t end = forecastTime(w, w.storm.endDay, w.storm.endHour);
+  if (!aiStart || !aiEnd || aiStart >= end || start >= aiEnd) return "";  // no overlap
+  return summary.stormText;
+}
+
+// Right box: the next rain or snow that touches 5 AM-8 PM, from start to finish
+void drawPrecip(const Weather &w, const String &aiText, int cx, int maxW) {
   if (!w.ok) {
     display.setFont(&FreeSans12pt7b);
     drawCentered("No forecast", cx, 130);
     return;
   }
-  int day = 0;
-  while (day < FORECAST_DAYS && !w.days[day].found) day++;
-  if (day == FORECAST_DAYS) {
+  const Storm &s = w.storm;
+  if (!s.found) {
     display.setFont(&FreeSansBold24pt7b);
     drawCentered("Dry", cx, 105);
     display.setFont(&FreeSans12pt7b);
@@ -329,48 +429,43 @@ void drawPrecip(const Weather &w, int cx, int maxW) {
     drawCentered("in the next week", cx, 172);
     return;
   }
-  const Precip &p = w.days[day];
-  drawFitted(precipType(p), cx, 84, maxW, &FreeSansBold18pt7b, &FreeSansBold12pt7b);
-  display.setFont(&FreeSansBold12pt7b);
-  drawCentered(day == 0 ? "Today" : day == 1 ? "Tomorrow" : dayName(w.weekday + day), cx, 111);
-  String from = (day == 0 && p.startHour <= w.hour) ? "Now" : fmtHour(p.startHour);
-  display.setFont(&FreeSans12pt7b);
-  drawCentered(from + " - " + fmtHour(p.endHour), cx, 136);
 
-  String amount = precipAmount(p);
-  if (day == 0) {
-    // Today's details on one line, then two small lines about tomorrow
-    String line = String(p.chance) + "% chance";
-    if (amount.length()) {
-      line = String(p.chance) + "%, " + amount;
-      display.setFont(&FreeSans9pt7b);
-      if (textWidth(line) > maxW) line = amount;  // rain + snow: amounts matter more
-    }
-    drawFitted(line, cx, 158, maxW, &FreeSans12pt7b, &FreeSans9pt7b);
-    const Precip &t = w.days[1];
-    display.setFont(&FreeSans9pt7b);
-    if (t.found) {
-      String type = precipType(t);
-      type.toLowerCase();
-      drawFitted("Tomorrow: " + type + ", " + String(t.chance) + "%", cx, 180, maxW, &FreeSans9pt7b, &FreeSans9pt7b);
-      String more = fmtHour(t.startHour) + " - " + fmtHour(t.endHour);
-      String tAmount = precipAmount(t);
-      if (tAmount.length() && textWidth(more + ", " + tAmount) <= maxW) more += ", " + tAmount;
-      drawCentered(more, cx, 198);
-    } else {
-      drawCentered("Tomorrow: dry", cx, 185);
-    }
+  // Line 1: what and which day. Line 2: from - to. Line 3: how long, how much, chance.
+  drawFitted(String(precipType(s)) + ", " + dayLabel(w, s.startDay, false), cx, 76, maxW,
+             &FreeSansBold12pt7b, &FreeSansBold9pt7b);
+  bool now = s.startDay == 0 && s.startHour <= w.hour;
+  String from = now ? "Now" : fmtHour(s.startHour);
+  String to = fmtHour(s.endHour);
+  if (s.endDay != s.startDay) to = dayLabel(w, s.endDay, true) + " " + to;
+  drawFitted(from + " - " + to, cx, 98, maxW, &FreeSans12pt7b, &FreeSans9pt7b);
+
+  int length = (s.endDay * 24 + s.endHour) - (s.startDay * 24 + s.startHour);
+  String facts = String(length) + (length == 1 ? " hr" : " hrs");
+  String amount = precipAmount(s);
+  if (amount.length()) facts += ", " + amount;
+  display.setFont(&FreeSans9pt7b);
+  String withChance = facts + ", " + String(s.chance) + "%";
+  if (textWidth(withChance) <= maxW) facts = withChance;  // rain + snow amounts may need the room
+  drawFitted(facts, cx, 118, maxW, &FreeSans9pt7b, &FreeSans9pt7b);
+
+  // Below: the AI description, or plain facts if there isn't one for this storm
+  display.setFont(&FreeSans9pt7b);
+  String lines[4];
+  if (aiText.length()) {
+    wrapLines(aiText, maxW, lines, 4);
   } else {
-    drawCentered(String(p.chance) + "% chance", cx, 161);
-    if (amount.length()) drawFitted(amount + " total", cx, 186, maxW, &FreeSans12pt7b, &FreeSans9pt7b);
+    if (s.peak >= 0.02) lines[0] = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour);
+    if (s.gust >= 25) lines[1] = "Gusts to " + String(s.gust) + " mph";
   }
+  for (int k = 0; k < 4; k++) drawCentered(lines[k], cx, 138 + k * 18);
 }
 
-void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxText) {
-  // Three columns: weather 20-380, countdown 380-576, rain/snow 576-772
-  const int WX = 200, WW = 350;        // weather center and usable width
-  const int CX = 478, CW = 180;        // countdown
-  const int PX = 674, PW = 184;        // rain/snow
+void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxText,
+                const String &stormText) {
+  // Three columns: weather 20-380, countdown 380-540, rain/snow 540-772
+  const int WX = 125, WW = 210;        // weather: center and width of the left part
+  const int CX = 460, CW = 150;        // countdown
+  const int PX = 656, PW = 220;        // rain/snow
   const int DATE_Y = 38, RULE_Y = 52;
   const int BIG_Y = 124;  // temperature and day count
   const int MID_Y = 157, LOW_Y = 190;
@@ -398,9 +493,9 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     drawCentered(buf, 396, DATE_Y);
     display.drawFastHLine(20, RULE_Y, 752, GxEPD_BLACK);
     display.drawFastVLine(380, RULE_Y + 8, BOX_Y - RULE_Y - 16, GxEPD_BLACK);
-    display.drawFastVLine(576, RULE_Y + 8, BOX_Y - RULE_Y - 16, GxEPD_BLACK);
+    display.drawFastVLine(540, RULE_Y + 8, BOX_Y - RULE_Y - 16, GxEPD_BLACK);
 
-    // Weather (left): big temperature, and 7 AM / 2 PM / 5 PM beside it
+    // Weather (left): big temperature; beside it 7 AM / 2 PM / 5 PM and tomorrow's run
     if (w.ok) {
       const int TEMP_CX = 120;
       display.setFont(&FreeSansBold24pt7b);
@@ -421,21 +516,34 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
       display.print("F");
       display.setTextSize(1);
 
-      const int hours[3] = {7, 14, 17};
+      const int COL_L = 232, COL_R = 372, COL_CX = 302;
+      const int clock[3] = {7, 14, 17};
       const int temps[3] = {w.at7, w.at14, w.at17};
       for (int i = 0; i < 3; i++) {
         int y = 80 + i * 23;
         display.setFont(&FreeSans12pt7b);
-        display.setCursor(240, y);
-        display.print(fmtHour(hours[i]));
+        display.setCursor(COL_L, y);
+        display.print(fmtHour(clock[i]));
         display.setFont(&FreeSansBold12pt7b);
-        drawRight(temps[i] == -999 ? String("--") : String(temps[i]) + "F", 362, y);
+        drawRight(temps[i] == NO_DATA ? String("--") : String(temps[i]) + "F", COL_R, y);
       }
 
+      display.drawFastHLine(COL_L, 137, COL_R - COL_L, GxEPD_BLACK);
+      display.setFont(&FreeSansBold9pt7b);
+      drawCentered("Tomorrow's run", COL_CX, 156);
+      display.setFont(&FreeSans12pt7b);
+      display.setCursor(COL_L, 178);
+      display.print("2:30 PM");
+      display.setFont(&FreeSansBold12pt7b);
+      drawRight(w.runTemp == NO_DATA ? String("--") : String(w.runTemp) + "F", COL_R, 178);
+      bool snowy = (w.runCode >= 71 && w.runCode <= 77) || w.runCode == 85 || w.runCode == 86;
+      String runSky = w.runChance >= 30 ? String(snowy ? "Snow " : "Rain ") + w.runChance + "%"
+                                        : String(describeCode(w.runCode));
+      drawFitted(runSky, COL_CX, 197, COL_R - COL_L, &FreeSans9pt7b, &FreeSans9pt7b);
+
       drawFitted(describeCode(w.code), WX, MID_Y, WW, &FreeSansBold18pt7b, &FreeSansBold12pt7b);
-      drawFitted("High " + String(w.hi) + " (" + fmtHour(w.hiHour) + ")  Low " +
-                 String(w.lo) + " (" + fmtHour(w.loHour) + ")",
-                 WX, LOW_Y, WW, &FreeSans12pt7b, &FreeSans9pt7b);
+      drawFitted("High " + String(w.hi) + "  Low " + String(w.lo), WX, LOW_Y, WW,
+                 &FreeSans18pt7b, &FreeSans12pt7b);
     } else {
       drawFitted("Weather unavailable", WX, BIG_Y, WW, &FreeSans18pt7b, &FreeSans12pt7b);
     }
@@ -458,8 +566,7 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
         char month[16], date[32];
         strftime(month, sizeof(month), "%B", &target);
         snprintf(date, sizeof(date), "%s %d, %d", month, config.gradDay, config.gradYear);
-        display.setFont(&FreeSans9pt7b);
-        drawCentered(date, CX, 196);
+        drawFitted(date, CX, 196, CW, &FreeSans9pt7b, &FreeSans9pt7b);
       } else if (d == 0) {
         drawFitted(title, CX, BIG_Y - 20, CW, &FreeSansBold24pt7b, &FreeSansBold12pt7b);
         display.setFont(&FreeSansBold24pt7b);
@@ -474,7 +581,7 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     }
 
     // Rain/snow (right)
-    drawPrecip(w, PX, PW);
+    drawPrecip(w, stormText, PX, PW);
 
     // Text box (bottom, full width), with the update time on its top edge
     int ruleEnd = 772;
@@ -492,10 +599,10 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     display.drawFastHLine(20, BOX_Y, ruleEnd - 20, GxEPD_BLACK);
 
     display.setFont(&FreeSans12pt7b);
-    String line1, line2;
-    splitTwoLines(boxText, 752, line1, line2);
-    drawCentered(line1, 396, 230);
-    drawCentered(line2, 396, 257);
+    String lines[2];
+    wrapLines(boxText, 752, lines, 2);
+    drawCentered(lines[0], 396, 230);
+    drawCentered(lines[1], 396, 257);
   } while (display.nextPage());
 }
 
@@ -553,19 +660,21 @@ void setup() {
     Serial.println("Used date from weather service");
   }
 
-  // Box text: your config.json message if set, else today's AI summary (weather before noon, news after)
+  // Box text: your config.json message if set, else today's AI summary: the weather line
+  // before noon, and after noon one of the news stories, a different one each refresh
   String boxText = config.message;
   if (!boxText.length() && haveTime) {
     char today[16];
     snprintf(today, sizeof(today), "%04d-%02d-%02d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday);
-    if (summary.date == today) boxText = now.tm_hour < 12 ? summary.morning : summary.afternoon;
-    else boxText = "Today's summary isn't ready yet";
+    if (summary.date != today) boxText = "Today's summary isn't ready yet";
+    else if (now.tm_hour < 12) boxText = summary.morning;
+    else if (summary.newsCount) boxText = summary.news[nextNewsIndex(summary)];
   }
 
   SPI.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS);
   display.init(115200);
 
-  drawScreen(haveTime, now, w, boxText);
+  drawScreen(haveTime, now, w, boxText, stormTextFor(w, summary));
   display.hibernate();
   esp_ota_mark_app_valid_cancel_rollback();  // got this far, so keep this firmware
   sleepMinutes(config.refreshMinutes);

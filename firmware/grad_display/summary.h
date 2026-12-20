@@ -1,4 +1,4 @@
-// The AI-written text for the box at the bottom, made once a day by a GitHub Action.
+// AI-written text from summary.json, made by a GitHub Action at 2 AM, 2 PM and 8 PM.
 #pragma once
 
 #include "config.h"
@@ -6,17 +6,36 @@
 const char* const SUMMARY_URL =
     "https://raw.githubusercontent.com/Saibhavsar23/inkdisplay/main/summary.json";
 
+const int MAX_NEWS = 3;
+
 struct Summary {
-  String date;  // "YYYY-MM-DD": the day it was written for
-  String morning, afternoon;
+  String date;       // "YYYY-MM-DD": the day it was written for
+  String generated;  // changes every run; restarts the news rotation
+  String morning;
+  String news[MAX_NEWS];
+  int newsCount = 0;
+  String stormStart, stormEnd, stormText;  // the next rain/snow event, times like "2026-12-23T19:00"
 };
 
 inline bool parseSummary(const String& json, Summary& s) {
   JsonDocument doc;
   if (deserializeJson(doc, json) || (doc["version"] | 0) != 1) return false;
   s.date = doc["date"] | "";
+  s.generated = doc["generated"] | "";
   s.morning = toPrintable(doc["morning"] | "", 160);
-  s.afternoon = toPrintable(doc["afternoon"] | "", 160);
+  s.newsCount = 0;
+  for (JsonVariant story : doc["news"].as<JsonArray>()) {
+    if (s.newsCount == MAX_NEWS) break;
+    String text = toPrintable(story | "", 160);
+    if (text.length()) s.news[s.newsCount++] = text;
+  }
+  if (!s.newsCount) {  // older summary.json with one news line
+    String text = toPrintable(doc["afternoon"] | "", 160);
+    if (text.length()) s.news[s.newsCount++] = text;
+  }
+  s.stormStart = doc["storm"]["start"] | "";
+  s.stormEnd = doc["storm"]["end"] | "";
+  s.stormText = toPrintable(doc["storm"]["text"] | "", 140);
   return s.date.length() == 10;
 }
 
@@ -38,4 +57,22 @@ inline Summary fetchSummary() {
     prefs.end();
   }
   return s;
+}
+
+// Which news story to show this time: the first after each new summary, then the next one
+// on every refresh (so hourly), wrapping back to the first.
+inline int nextNewsIndex(const Summary& s) {
+  if (s.newsCount <= 1) return 0;
+  int idx = 0;
+  Preferences prefs;
+  if (prefs.begin("grad", false)) {
+    if (prefs.getString("newsKey", "") == s.generated) {
+      idx = (prefs.getInt("newsIdx", -1) + 1) % s.newsCount;
+    } else {
+      prefs.putString("newsKey", s.generated);
+    }
+    prefs.putInt("newsIdx", idx);
+    prefs.end();
+  }
+  return idx;
 }
