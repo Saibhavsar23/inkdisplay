@@ -1,17 +1,17 @@
 {
   "version": 1,
   "date": "2026-12-20",
-  "generated": "2026-12-20T21:21-05:00",
-  "morning": "Overcast, high 42F. Dry 2:30-4:30 PM at 40-42F, feels like 32-34F; wear gloves.",
+  "generated": "2026-12-20T21:43-05:00",
+  "morning": "Overcast today, 24-42F. Run 2:30-4:30: clear, 40-42F, feels 32-34F; wear tights, long sleeves, gloves.",
   "news": [
-    "Congress passed a sweeping college sports overhaul, sending athlete pay and transfer rules to Trump.",
-    "Pope Leo welcomed Cuba's prisoner release and Ukraine ceasefire efforts, signaling diplomatic momentum.",
-    "A 70% Post-Ipsos poll found most Americans fear AI could cause doomsday, pressuring regulators."
+    "College sports overhaul heads to Trump with national pay and transfer rules, affecting Rutgers athletes.",
+    "Kids get a $1,000 Trump Account gift, but some parents leave them unclaimed over privacy worries.",
+    "Senate leaves for the year without passing the annual defense bill, which sets military pay and policy."
   ],
-  "afternoon": "Congress passed a sweeping college sports overhaul, sending athlete pay and transfer rules to Trump.",
+  "afternoon": "College sports overhaul heads to Trump with national pay and transfer rules, affecting Rutgers athletes.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T05:00",
-    "text": "Rain builds before dawn, peaks midday Christmas Eve with gusts, then drizzles."
+    "text": "Drizzle first; peak Thu 10a, 0.47 in/hr, gusts 65 mph. No snow."
   }
 }
