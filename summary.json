@@ -1,17 +1,17 @@
 {
   "version": 1,
   "date": "2026-12-20",
-  "generated": "2026-12-20T21:43-05:00",
-  "morning": "Overcast today, 24-42F. Run 2:30-4:30: clear, 40-42F, feels 32-34F; wear tights, long sleeves, gloves.",
+  "generated": "2026-12-20T21:49-05:00",
+  "morning": "Your 2:30-4:30 run will be clear at 40-42F, so wear tights, long sleeves, and gloves.",
   "news": [
-    "College sports overhaul heads to Trump with national pay and transfer rules, affecting Rutgers athletes.",
-    "Kids get a $1,000 Trump Account gift, but some parents leave them unclaimed over privacy worries.",
-    "Senate leaves for the year without passing the annual defense bill, which sets military pay and policy."
+    "Congress sent a college sports overhaul to Trump, setting national rules on athlete pay and transfers.",
+    "Trump Accounts give kids $1,000, but some parents leave them unclaimed over privacy and Trump concerns.",
+    "The Senate left town without passing the annual defense bill, leaving military policy decisions pending."
   ],
-  "afternoon": "College sports overhaul heads to Trump with national pay and transfer rules, affecting Rutgers athletes.",
+  "afternoon": "Congress sent a college sports overhaul to Trump, setting national rules on athlete pay and transfers.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T05:00",
-    "text": "Drizzle first; peak Thu 10a, 0.47 in/hr, gusts 65 mph. No snow."
+    "text": "Drizzle Wed night, heavy rain Thu 4a-1p, gusts 65. No snow."
   }
 }
