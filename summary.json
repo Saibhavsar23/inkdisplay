@@ -1,21 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-21",
-  "generated": "2026-12-21T11:22-05:00",
-  "morning": "Overcast, 32-50F today. Run 2:30-4:30: clear, 48-50F, feels 37-38F; wear tights and a windbreaker.",
+  "generated": "2026-12-21T18:00-05:00",
+  "morning": "Overcast, 52F (feels 41F). Run 2:30-4:30: clear, 50-52F (feels 39F); tights, long sleeve, windbreaker.",
   "news": [
-    "GOP-led Congress rushes to finish its priorities before Democrats take over Congress next year.",
-    "Over 200,000 immigrants await visas, mostly spouses and kids of U.S. citizens, stuck apart from family.",
-    "Frankie Valli, the Newark-born Four Seasons singer, dies at 92; the New Jersey native sold Jersey Shore-era hits worldwide."
+    "Congress tightened limits on advanced AI chip sales to China, adding location trackers on the chips.",
+    "Congress overrode Trump's veto on a second Epstein transparency law; file releases may still be slow.",
+    "Newark-born Four Seasons singer Frankie Valli died at 92, leaving hits like Can't Take My Eyes Off You."
   ],
-  "afternoon": "GOP-led Congress rushes to finish its priorities before Democrats take over Congress next year.",
+  "afternoon": "Congress tightened limits on advanced AI chip sales to China, adding location trackers on the chips.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T07:00",
-    "text": "Wed night drizzle builds to rain. Worst Thu 9a-12p, 0.86 in/hr at 11a, gusts 58 mph at 9a. Eases Thu PM. Snow Fri 4a-6a, feels 27F."
+    "text": "Drizzle Wed night builds to heavy rain Thu 1a-10a, worst Thu 9a with gusts 57 mph. Eases Thu 11a. Rain mixes with snow Fri 1a-5a."
   },
   "normals": {
     "high": 41,
     "low": 26
-  }
+  },
+  "morning_date": "2026-12-21",
+  "news_generated": "2026-12-21T18:00"
 }
