@@ -201,11 +201,11 @@ def shorten(text, limit):
 
 
 def call(client, messages):
-    response = client.beta.messages.create(
-        model="claude-opus-5-5",
-        max_tokens=16000,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+    # Haiku: the cheapest model, plenty for short summaries. Thinking off keeps it cheaper still.
+    response = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=2000,
+        thinking={"type": "disabled"},
         output_config={"effort": "low"},
         messages=messages,
     )

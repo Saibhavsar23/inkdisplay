@@ -1,0 +1,405 @@
+"""Draws a PNG preview of the e-paper screen on your computer, using the real font
+bitmaps from fonts.h, today's forecast and summary.json. The layout numbers here copy
+the drawing code in grad_display.ino: if you change one, change the other.
+
+Usage: python scripts/preview.py [out.png] [--hour H] [--dry]   (needs Pillow)
+  --hour H  pretend it's H o'clock (0-23), e.g. 9 for the morning text
+  --dry     pretend there's no rain or snow coming
+"""
+
+import json
+import math
+import re
+import sys
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parent.parent
+BLACK, WHITE = 0, 255
+
+
+def load_fonts():
+    src = (ROOT / "firmware" / "grad_display" / "fonts.h").read_text()
+    fonts = {}
+    for name in re.findall(r"const GFXfont (\w+) PROGMEM", src):
+        bm = re.search(rf"{name}Bitmaps\[\] PROGMEM = \{{(.*?)\}};", src, re.S).group(1)
+        gl = re.search(rf"{name}Glyphs\[\] PROGMEM = \{{(.*?)\n\}};", src, re.S).group(1)
+        hdr = re.search(rf"const GFXfont {name} PROGMEM = \{{.*?, (0x\w+), (0x\w+), (\d+)\}}", src)
+        fonts[name] = {
+            "bitmap": [int(b, 16) for b in re.findall(r"0x[0-9A-F]{2}", bm)],
+            "glyphs": [tuple(map(int, g)) for g in re.findall(r"\{(\d+), (\d+), (\d+), (\d+), (-?\d+), (-?\d+)\}", gl)],
+            "first": int(hdr.group(1), 16), "last": int(hdr.group(2), 16),
+        }
+    return fonts
+
+
+class Screen:
+    """Just enough of Adafruit GFX to draw the layout."""
+
+    def __init__(self):
+        self.img = Image.new("L", (792, 272), WHITE)
+        self.d = ImageDraw.Draw(self.img)
+        self.fonts = load_fonts()
+        self.font, self.color, self.cx, self.cy = None, BLACK, 0, 0
+
+    def set_font(self, name): self.font = self.fonts[name]
+    def set_color(self, c): self.color = c
+    def set_cursor(self, x, y): self.cx, self.cy = x, y
+
+    def glyph(self, ch):
+        f = self.font
+        c = ord(ch)
+        return f["glyphs"][c - f["first"]] if f["first"] <= c <= f["last"] else None
+
+    def bounds(self, s, x, y):
+        minx = miny = 10**9; maxx = maxy = -10**9
+        for ch in s:
+            g = self.glyph(ch)
+            if not g: continue
+            off, w, h, adv, xo, yo = g
+            if w and h:
+                minx, miny = min(minx, x + xo), min(miny, y + yo)
+                maxx, maxy = max(maxx, x + xo + w - 1), max(maxy, y + yo + h - 1)
+            x += adv
+        if maxx < minx: return x, y, 0, 0
+        return minx, miny, maxx - minx + 1, maxy - miny + 1
+
+    def width(self, s): return self.bounds(s, 0, 100)[2]
+
+    def print(self, s):
+        f = self.font
+        for ch in s:
+            g = self.glyph(ch)
+            if not g: continue
+            off, w, h, adv, xo, yo = g
+            bit = 0
+            for yy in range(h):
+                for xx in range(w):
+                    if f["bitmap"][off + bit // 8] & (0x80 >> (bit % 8)):
+                        self.img.putpixel((self.cx + xo + xx, self.cy + yo + yy), self.color) \
+                            if 0 <= self.cx + xo + xx < 792 and 0 <= self.cy + yo + yy < 272 else None
+                    bit += 1
+            self.cx += adv
+
+    # shapes
+    def fill_circle(self, x, y, r, c): self.d.ellipse([x - r, y - r, x + r, y + r], fill=c)
+    def line(self, x0, y0, x1, y1, c=BLACK): self.d.line([x0, y0, x1, y1], fill=c)
+    def fill_rect(self, x, y, w, h, c): self.d.rectangle([x, y, x + w - 1, y + h - 1], fill=c)
+    def round_rect(self, x, y, w, h, r, c): self.d.rounded_rectangle([x, y, x + w - 1, y + h - 1], r, outline=c)
+    def fill_round_rect(self, x, y, w, h, r, c): self.d.rounded_rectangle([x, y, x + w - 1, y + h - 1], r, fill=c)
+    def tri(self, a, b, c, col): self.d.polygon([a, b, c], fill=col)
+
+
+S = None  # the Screen
+
+
+# ---- helpers, as in grad_display.ino ----
+def draw_centered(s, cx, y):
+    x1, _, w, _ = S.bounds(s, 0, y)
+    S.set_cursor(cx - w // 2 - x1, y); S.print(s)
+
+
+def draw_right(s, x, y):
+    x1, _, w, _ = S.bounds(s, 0, y)
+    S.set_cursor(x - w - x1, y); S.print(s)
+
+
+def draw_left(s, x, y, max_w, font):
+    S.set_font(font)
+    if S.width(s) > max_w:
+        while s and S.width(s + "...") > max_w: s = s[:-1]
+        s = s.strip() + "..."
+    x1, _, _, _ = S.bounds(s, 0, y)
+    S.set_cursor(x - x1, y); S.print(s)
+
+
+def draw_fitted(s, cx, y, max_w, big, small):
+    S.set_font(big)
+    if S.width(s) > max_w:
+        S.set_font(small)
+        if S.width(s) > max_w:
+            while s and S.width(s + "...") > max_w: s = s[:-1]
+            s += "..."
+    draw_centered(s, cx, y)
+
+
+def wrap_lines(text, max_w, n):
+    lines, line = [""] * n, 0
+    for word in text.split():
+        cur = lines[line]
+        trial = cur + " " + word if cur else word
+        if S.width(trial) <= max_w: lines[line] = trial; continue
+        if line < n - 1 and cur and S.width(word) <= max_w: line += 1; lines[line] = word; continue
+        cur = trial
+        while cur and S.width(cur + "...") > max_w: cur = cur[:-1]
+        lines[line] = cur.strip() + "..."
+        break
+    return lines
+
+
+def fmt_hour(h):
+    h %= 24
+    return f"{h % 12 or 12} {'AM' if h < 12 else 'PM'}"
+
+
+def fmt_clock(h, m): return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+
+def day_label(w, day, short):
+    if day == 0: return "Today"
+    if day == 1: return "Tmrw" if short else "Tomorrow"
+    names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    i = (w["weekday"] + day) % 7
+    return DAYS[i] if short else names[i]
+
+
+def describe(c):
+    for codes, name in [((0,), "Clear"), ((1,), "Mostly clear"), ((2,), "Partly cloudy"), ((3,), "Overcast"),
+                        ((45, 48), "Fog"), (range(51, 58), "Drizzle"), (range(61, 68), "Rain"),
+                        (range(71, 78), "Snow"), (range(80, 83), "Showers"), ((85, 86), "Snow showers")]:
+        if c in codes: return name
+    return "Thunderstorm" if c >= 95 else "Unknown"
+
+
+def short_sky(c):
+    if c <= 1: return "clear"
+    if c == 2: return "some sun"
+    if c == 3: return "cloudy"
+    if c in (45, 48): return "fog"
+    if 51 <= c <= 57: return "drizzle"
+    if 61 <= c <= 67: return "rain"
+    if 71 <= c <= 77 or c in (85, 86): return "snow"
+    if 80 <= c <= 82: return "showers"
+    return "storms" if c >= 95 else ""
+
+
+def temp_text(t): return "--" if t is None else f"{t}`"
+
+
+# ---- icons ----
+def thick_line(x0, y0, x1, y1):
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1): S.line(x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+
+
+def draw_sun(cx, cy, r):
+    S.fill_circle(cx, cy, r, BLACK); S.fill_circle(cx, cy, r - 3, WHITE)
+    for i in range(8):
+        a = i * math.pi / 4
+        thick_line(int(cx + math.cos(a) * (r + 5)), int(cy + math.sin(a) * (r + 5)),
+                   int(cx + math.cos(a) * (r + 10)), int(cy + math.sin(a) * (r + 10)))
+
+
+def draw_moon(cx, cy, r):
+    S.fill_circle(cx, cy, r, BLACK); S.fill_circle(cx + r * 2 // 5, cy - r * 2 // 5, r * 4 // 5, WHITE)
+
+
+def draw_cloud(cx, cy, w):
+    big, left, right = w * 3 // 10, w // 5, w * 9 // 50
+    bottom = cy + 2 + left
+    for t, c in ((3, BLACK), (0, WHITE)):
+        S.fill_circle(cx - 2, cy - 6, big + t, c)
+        S.fill_circle(cx - w * 13 // 50, cy + 2, left + t, c)
+        S.fill_circle(cx + w * 6 // 25, bottom - right, right + t, c)
+        S.fill_rect(cx - w * 13 // 50, cy - 2 - t, w // 2, bottom - cy + 2 + 2 * t, c)
+
+
+def draw_icon(code, day, cx, cy):
+    W = 52
+    if code <= 1:
+        draw_sun(cx, cy, 13) if day else draw_moon(cx, cy, 17)
+    elif code == 2:
+        draw_sun(cx - 9, cy - 10, 10) if day else draw_moon(cx - 9, cy - 10, 12)
+        draw_cloud(cx + 4, cy + 6, W - 8)
+    elif code in (45, 48):
+        for i in range(3): S.fill_round_rect(cx - 22 + (i % 2) * 6, cy - 12 + i * 11, 40, 4, 2, BLACK)
+    else:
+        wet = code >= 51
+        draw_cloud(cx, cy - 7 if wet else cy, W)
+        if not wet: return
+        top, x = cy + 12, cx - 12
+        snow = 71 <= code <= 77 or code in (85, 86)
+        if code >= 95:
+            S.tri((cx + 2, top), (cx - 8, top + 13), (cx + 1, top + 13), BLACK)
+            S.tri((cx - 1, top + 10), (cx + 8, top + 10), (cx - 4, top + 23), BLACK)
+        else:
+            for i in range(3):
+                if snow: S.fill_circle(x, top + 6 + (i % 2) * 6, 3, BLACK)
+                else: thick_line(x + 3, top + 2, x - 2, top + 14)
+                x += 12
+
+
+# ---- cards (positions as in grad_display.ino) ----
+CARD_Y, CARD_H, CARD_R = 44, 156, 10
+WEA_X, WEA_W, GRAD_X, GRAD_W, RAIN_X, RAIN_W, PAD = 20, 334, 364, 158, 532, 240, 14
+LABEL_Y = CARD_Y + 20
+
+
+def draw_card(x, w):
+    S.round_rect(x, CARD_Y, w, CARD_H, CARD_R, BLACK)
+    S.round_rect(x + 1, CARD_Y + 1, w - 2, CARD_H - 2, CARD_R - 1, BLACK)
+
+
+def weather_card(w):
+    draw_card(WEA_X, WEA_W)
+    draw_left("Now", WEA_X + PAD, LABEL_Y, 100, "InterSmallBold")
+    SPLIT = 226
+    draw_icon(w["code"], w["is_day"], 59, 106)
+    S.set_font("InterHero")
+    t = f"{w['temp']}/"
+    tx = min(98, SPLIT - 10 - S.width(t))
+    x1, _, _, _ = S.bounds(t, 0, 128)
+    S.set_cursor(tx - x1, 128); S.print(t)
+    draw_left(describe(w["code"]), WEA_X + PAD, 160, SPLIT - 12 - WEA_X - PAD, "InterBodyBold")
+    draw_left(f"High {w['hi']}`   Low {w['lo']}`", WEA_X + PAD, 184, SPLIT - 12 - WEA_X - PAD, "InterBody")
+    S.line(SPLIT, CARD_Y + 30, SPLIT, CARD_Y + 30 + CARD_H - 44 - 1)
+    col_l, col_r = SPLIT + 12, WEA_X + WEA_W - PAD
+    for i, (name, temp) in enumerate([("7a", w["at7"]), ("2p", w["at14"]), ("5p", w["at17"])]):
+        y = 84 + i * 22
+        draw_left(name, col_l, y, 40, "InterSmall")
+        S.set_font("InterBodyBold"); draw_right(temp_text(temp), col_r, y)
+    draw_left("Run tmrw 2:30", col_l, 160, col_r - col_l, "InterSmall")
+    snowy = 71 <= w["run_code"] <= 77 or w["run_code"] in (85, 86)
+    sky = (f"{'snow' if snowy else 'rain'} {w['run_chance']}%" if w["run_chance"] >= 30 else short_sky(w["run_code"]))
+    run = f"{temp_text(w['run_temp'])} {sky}"
+    S.set_font("InterBodyBold")
+    draw_left(run, col_l, 184, col_r - col_l, "InterBodyBold" if S.width(run) <= col_r - col_l else "InterSmallBold")
+
+
+def countdown_card(now, cfg):
+    draw_card(GRAD_X, GRAD_W)
+    label = cfg["graduation"]["label"]
+    draw_left(label[:1].upper() + label[1:], GRAD_X + PAD, LABEL_Y, GRAD_W - 2 * PAD, "InterSmallBold")
+    cx, max_w = GRAD_X + GRAD_W // 2, GRAD_W - 2 * PAD
+    grad = datetime.fromisoformat(cfg["graduation"]["date"])
+    d = (grad.date() - now.date()).days
+    S.set_font("InterHero")
+    if S.width(str(d)) > max_w: S.set_font("InterTitle")
+    draw_centered(str(d), cx, 128)
+    S.set_font("InterBody"); draw_centered("day to go" if d == 1 else "days to go", cx, 155)
+    draw_fitted(f"{grad:%B} {grad.day}, {grad.year}", cx, 180, max_w, "InterSmall", "InterSmall")
+
+
+def rain_card(w, ai_text):
+    x, max_w, cx = RAIN_X + PAD, RAIN_W - 2 * PAD, RAIN_X + RAIN_W // 2
+    s = w["storm"]
+    if not s:
+        draw_card(RAIN_X, RAIN_W)
+        draw_left("Next rain", x, LABEL_Y, max_w, "InterSmallBold")
+        S.set_font("InterBodyBold"); draw_sun(cx, 110, 12); draw_centered("Dry all week", cx, 160)
+        S.set_font("InterSmall"); draw_centered("No rain or snow in 7 days", cx, 182)
+        return
+    S.fill_round_rect(RAIN_X, CARD_Y, RAIN_W, CARD_H, CARD_R, BLACK)
+    S.fill_round_rect(RAIN_X + 2, CARD_Y + 30, RAIN_W - 4, CARD_H - 32, CARD_R - 2, WHITE)
+    now = s["start_day"] == 0 and s["start_hour"] <= w["hour"]
+    when = "now" if now else (f"today {fmt_hour(s['start_hour'])}" if s["start_day"] == 0
+                              else f"{day_label(w, s['start_day'], True)} {fmt_hour(s['start_hour'])}")
+    S.set_color(WHITE)
+    head = f"{s['type']}, {when}"
+    S.set_font("InterBodyBold")
+    draw_left(head, x, CARD_Y + 21, max_w, "InterBodyBold" if S.width(head) <= max_w else "InterSmallBold")
+    S.set_color(BLACK)
+    until = fmt_hour(s["end_hour"])
+    if s["end_day"] != s["start_day"]: until = f"{day_label(w, s['end_day'], True)} {until}"
+    draw_left(f"Until {until}", x, 96, max_w, "InterBodyBold")
+    length = (s["end_day"] * 24 + s["end_hour"]) - (s["start_day"] * 24 + s["start_hour"])
+    hours = f"{length} {'hr' if length == 1 else 'hrs'}"
+    facts = f"{hours}, {s['amount'] or 'light amounts'}, {s['chance']}%"
+    y = 116
+    S.set_font("InterSmall")
+    if S.width(facts) <= max_w:
+        draw_left(facts, x, y, max_w, "InterSmall")
+    else:
+        draw_left(f"{hours}, {s['chance']}% chance", x, y, max_w, "InterSmall"); y += 17
+        draw_left(s["amount"], x, y, max_w, "InterSmall")
+    LINE, LAST = 17, CARD_Y + CARD_H - 10
+    n = min(4, (LAST - (y + 22)) // LINE + 1)
+    S.set_font("InterSmall")
+    for k, line in enumerate(wrap_lines(ai_text, max_w, n) if ai_text else [""] * n):
+        draw_left(line, x, y + 22 + k * LINE, max_w, "InterSmall")
+
+
+def weather_from_forecast(cfg, hour_override):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import make_summary as m
+    d = m.forecast(cfg)
+    url = ("https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}"
+           "&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit&timezone=auto").format(**cfg["location"])
+    cur = json.loads(urllib.request.urlopen(url, timeout=20).read())["current"]
+    if hour_override is not None: d["current"]["time"] = d["current"]["time"][:11] + f"{hour_override:02d}:00"
+    h = d["hourly"]
+    now = datetime.fromisoformat(d["current"]["time"])
+    today = [(int(t[11:13]), h["temperature_2m"][i]) for i, t in enumerate(h["time"]) if t[:10] == h["time"][0][:10]]
+    tmrw = {int(t[11:13]): i for i, t in enumerate(h["time"]) if t[:10] == h["time"][24][:10]}
+    at = dict(today)
+    w = {"temp": round(cur["temperature_2m"]), "code": cur["weather_code"], "is_day": cur["is_day"] == 1,
+         "hi": round(max(at.values())), "lo": round(min(at.values())),
+         "at7": round(at[7]), "at14": round(at[14]), "at17": round(at[17]),
+         "run_temp": round((h["temperature_2m"][tmrw[14]] + h["temperature_2m"][tmrw[15]]) / 2),
+         "run_code": h["weather_code"][tmrw[15]],
+         "run_chance": max(h["precipitation_probability"][tmrw[k]] or 0 for k in (15, 16, 17)),
+         "hour": now.hour, "weekday": (now.weekday() + 1) % 7, "storm": None}
+    e = m.find_event(d)
+    if e:
+        start = datetime.fromisoformat(e["start"]); end = datetime.fromisoformat(e["end"])
+        rng = range(e["first"], e["last"] + 1)
+        wet = [i for i in rng if m.is_wet(h, i)]
+        rain = sum(h["rain"][i] + h["showers"][i] for i in wet); snow = sum(h["snowfall"][i] for i in wet)
+        codes = [h["weather_code"][i] for i in wet]
+        amount = []
+        if rain >= 0.01: amount.append(f"{rain:.2f} in rain")
+        if snow >= 0.05: amount.append(f"{snow:.1f} in snow")
+        kind = ("Storms" if any(c >= 95 for c in codes) else "Freezing rain" if any(c in (56, 57, 66, 67) for c in codes)
+                else "Rain & snow" if snow >= 0.05 and rain >= 0.01 else "Snow" if snow >= 0.05 else "Rain")
+        w["storm"] = {"start_day": (start.date() - now.date()).days, "start_hour": start.hour,
+                      "end_day": (end.date() - now.date()).days, "end_hour": end.hour,
+                      "chance": max(h["precipitation_probability"][i] for i in wet), "type": kind,
+                      "amount": " + ".join(amount)}
+    return w, now
+
+
+def main():
+    global S
+    args = sys.argv[1:]
+    out = next((a for a in args if a.endswith(".png")), str(ROOT / "preview.png"))
+    hour = int(args[args.index("--hour") + 1]) if "--hour" in args else None
+    cfg = json.loads((ROOT / "config.json").read_text())
+    summary = json.loads((ROOT / "summary.json").read_text())
+    w, now = weather_from_forecast(cfg, hour)
+    if "--dry" in args: w["storm"] = None
+    S = Screen()
+
+    draw_left(f"{now:%A, %B} {now.day}", 20, 32, 470, "InterTitle")
+    gen = datetime.fromisoformat(summary["generated"])
+    ai = fmt_clock(gen.hour, gen.minute) if gen.date() == now.date() else f"{DAYS[(gen.weekday() + 1) % 7]} {fmt_clock(gen.hour, gen.minute)}"
+    S.set_font("InterSmall")
+    draw_right(f"Updated {fmt_clock(now.hour, now.minute)}   |   AI summary {ai}", 772, 30)
+
+    weather_card(w)
+    countdown_card(now, cfg)
+    rain_card(w, (summary.get("storm") or {}).get("text", ""))
+
+    if now.hour < 12: label, text = "Today", summary["morning"]
+    else: label, text = "News 1/3", summary["news"][0]
+    S.set_font("InterSmallBold")
+    pw = S.width(label) + 20
+    S.fill_round_rect(20, 213, pw, 24, 12, BLACK)
+    S.set_color(WHITE); draw_centered(label, 20 + pw // 2, 230); S.set_color(BLACK)
+    tx = 20 + pw + 12
+    S.set_font("InterBody")
+    lines = wrap_lines(text, 772 - tx, 2)
+    draw_left(lines[0], tx, 231, 772 - tx, "InterBody")
+    draw_left(lines[1], tx, 256, 772 - tx, "InterBody")
+
+    S.img.convert("1", dither=Image.NONE).save(out)
+    print("Saved", out)
+
+
+if __name__ == "__main__":
+    main()

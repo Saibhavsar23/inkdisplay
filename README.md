@@ -11,7 +11,7 @@ Edit `config.json` on the `main` branch. It applies at the next wake (GitHub cac
 |---|---|
 | `version` | Must be `1`, or the whole file is ignored |
 | `graduation.date` | `YYYY-MM-DD` |
-| `graduation.label` | Shown as "days until ..." (up to 40 characters) |
+| `graduation.label` | The countdown card's title (up to 40 characters) |
 | `location.latitude` / `longitude` | Both required to change location |
 | `location.timezone_posix` | POSIX timezone string, not a name like `America/New_York`. A typo here gives wrong dates |
 | `refresh_minutes` | 15 to 1440 |
@@ -21,13 +21,13 @@ A missing or invalid value keeps the previous one. If the download fails, the bo
 
 ## AI text box
 
-The box at the bottom shows two lines from [summary.json](summary.json): a weather and run outlook before noon, and news after noon. Its top edge shows when the screen last refreshed.
+The box at the bottom shows two lines from [summary.json](summary.json), with a label pill: "Today" (weather and run outlook) before noon, "News 1/3" etc. after noon, "Note" for your config message. The top right shows when the screen refreshed and when the AI summary was written.
 
 - `.github/workflows/summary.yml` runs [scripts/make_summary.py](scripts/make_summary.py) at 2 AM (weather + news), 2 PM and 8 PM (news only) Eastern, an hour later in summer, and commits `summary.json`.
 - After noon the box shows three news stories, a different one each hourly refresh (back to the first whenever a new summary arrives).
 - The right-hand box shows the next rain or snow that touches 5 AM-8 PM in the next 7 days, from when it starts to when it stops (dry gaps up to 3 hours count as the same storm), with its length, amount and chance from Open-Meteo, plus a short AI description from `summary.json` when it's about the same storm. An hour counts as wet if measurable precipitation has at least a 30% chance, or the chance is 70%+. The same rules are in the sketch and the script; keep them alike.
 - The weather box also shows tomorrow at 2:30 PM, for your run.
-- It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude (`claude-opus-5-5`) to write the text.
+- It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, thinking off) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
 - Run it now from the Actions tab: Daily summary > Run workflow.
 - `python scripts/make_summary.py --dry-run` prints the prompts without calling the API.
@@ -49,6 +49,11 @@ Push a change under `firmware/` to `main`. GitHub Actions builds it and publishe
 3. Run `.\flash.ps1 COM3`, using your board's port. `.\flash.ps1` alone only compiles.
 
 Board options are in `firmware/grad_display/sketch.yaml`. Built with ESP32 core 3.3.12, GxEPD2 1.6.9, ArduinoJson 7.4.3.
+
+## Look and fonts
+
+- `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain). It copies the layout numbers in `grad_display.ino`: change both together.
+- The text uses Inter (SIL Open Font License, [fonts/OFL.txt](fonts/OFL.txt)), converted to display fonts in `firmware/grad_display/fonts.h` by `python scripts/make_fonts.py path/to/Inter.ttf`. Both scripts need Pillow.
 
 ## Hardware notes
 

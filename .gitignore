@@ -2,3 +2,5 @@ secrets.h
 build/
 *.bin
 *.elf
+preview.png
+__pycache__/
