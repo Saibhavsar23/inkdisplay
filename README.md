@@ -14,7 +14,7 @@ Edit `config.json` on the `main` branch. It applies at the next wake (GitHub cac
 | `graduation.label` | Shown in the countdown pill on the date line: "173 days to graduation" (up to 40 characters; it shortens to "173 days to go" when space is tight) |
 | `location.latitude` / `longitude` | Both required to change location |
 | `location.timezone_posix` | POSIX timezone string, not a name like `America/New_York`. A typo here gives wrong dates |
-| `refresh_minutes` | 15 to 1440 |
+| `refresh_minutes` | 15 to 1440. The board wakes just after each whole period (60: every hour, at :00). If Wi-Fi fails it tries again at the next one, keeping the last screen |
 | `message` | Plain ASCII, up to 80 characters. When set, it replaces the AI text in the box. `""` brings the AI text back |
 
 A missing or invalid value keeps the previous one. If the download fails, the board uses the last good copy saved in flash.

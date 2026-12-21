@@ -69,7 +69,20 @@ def forecast(cfg):
         "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
         "&timezone=auto&forecast_days=7"
     )
-    return json.loads(get(url))
+    data = json.loads(get(url))
+    # The forecast sometimes has gaps (null), mostly near its end. Fill them with the last known
+    # value (0 if there's none yet) so the maths below never trips over a missing number.
+    for block in ("hourly", "daily"):
+        for key, values in data[block].items():
+            if key == "time" or not isinstance(values, list):
+                continue
+            last = 0
+            for i, v in enumerate(values):
+                if v is None:
+                    values[i] = last
+                else:
+                    last = v
+    return data
 
 
 def normals(cfg, today):
@@ -426,7 +439,7 @@ def main():
         summary["morning"] = ask(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS)
         summary["morning_date"] = now.date().isoformat()  # the board shows it only on this day
     if need_news:
-        news = ask_stories(client, prompts["news"])
+        news = ask_stories(client, prompts["news"]) or old.get("news", [])  # never blank the screen
         summary["news"] = news
         summary["afternoon"] = news[0] if news else ""  # for firmware v2 and older
         summary["news_generated"] = now.isoformat(timespec="minutes")

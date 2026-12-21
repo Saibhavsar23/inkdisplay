@@ -170,11 +170,11 @@ Weather fetchWeather() {
       // Local date like "2026-12-19T23:00" - used as a backup if time servers fail
       const char* ts = doc["current"]["time"] | "";
       sscanf(ts, "%d-%d-%dT%d:%d", &w.year, &w.month, &w.day, &w.hour, &w.minute);
-      readHourly(doc["hourly"], w);
       struct tm d = {};
       d.tm_year = w.year - 1900; d.tm_mon = w.month - 1; d.tm_mday = w.day; d.tm_hour = 12;
       mktime(&d);
-      w.weekday = d.tm_wday;
+      w.weekday = d.tm_wday;  // before readHourly: it needs the weekday for weekend run times
+      readHourly(doc["hourly"], w);
       w.ok = true;
     }
   }
@@ -605,7 +605,7 @@ void drawWeatherIcon(int code, bool day, int cx, int cy) {
   }
 }
 
-const char* shortSky(int c) {  // for "41Â° clear"
+const char* shortSky(int c) {  // for "41 deg clear"
   if (c <= 1) return "clear";
   if (c == 2) return "some sun";
   if (c == 3) return "cloudy";
@@ -743,7 +743,7 @@ void drawWeatherCard(const Weather &w) {
       display.setFont(BODY_B);
       drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
     }
-    // Tomorrow's run: "Run 2:30" with a sky icon (or the rain chance), then "47°  feels 36°"
+    // Tomorrow's run: "Run 2:30" with a sky icon (or the rain chance), then "47 deg  feels 36 deg"
     const Run &r = w.run[1];
     drawLeft("Run " + runTime(r), COL_L, RUN_LABEL_Y, COL_R - COL_L, SMALL);
     if (r.chance >= 30) {
@@ -1057,9 +1057,23 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
   } while (display.nextPage());
 }
 
-void sleepMinutes(uint32_t minutes) {
+// Sleep until just after the next whole refresh period (on the hour, for 60 minutes), so the
+// screen updates at 7:00, 8:00, ... instead of creeping later each time. The clock keeps running
+// in deep sleep; without a clock it just sleeps one period.
+void sleepUntilNextRefresh() {
+  uint32_t period = config.refreshMinutes * 60;
+  uint32_t secs = period;
+  setenv("TZ", config.timezone.c_str(), 1);
+  tzset();
+  struct tm t;
+  if (getLocalTime(&t, 0) && t.tm_year + 1900 > 2020) {
+    uint32_t into = ((t.tm_hour * 60 + t.tm_min) * 60 + t.tm_sec) % period;
+    secs = period - into + 20;           // 20 s past the hour
+    if (secs < 600) secs += period;      // never two refreshes a few minutes apart
+  }
+  Serial.printf("Sleeping %u min\n", secs / 60);
   digitalWrite(EPD_ENABLE, LOW);
-  esp_sleep_enable_timer_wakeup((uint64_t)minutes * 60ULL * 1000000ULL);
+  esp_sleep_enable_timer_wakeup((uint64_t)secs * 1000000ULL);
   esp_deep_sleep_start();
 }
 
@@ -1081,8 +1095,8 @@ void setup() {
   config = loadSavedConfig();
 
   if (!connectWiFi()) {
-    Serial.println("Wi-Fi failed, retrying in 10 min");
-    sleepMinutes(10);
+    Serial.println("Wi-Fi failed, trying again next hour (the screen keeps the last refresh)");
+    sleepUntilNextRefresh();
   }
 
   updateConfig(config);  // before the time sync, since it can change the timezone
@@ -1138,7 +1152,7 @@ void setup() {
              aiTimeLabel(summary, haveTime, now), alert);
   display.hibernate();
   esp_ota_mark_app_valid_cancel_rollback();  // got this far, so keep this firmware
-  sleepMinutes(config.refreshMinutes);
+  sleepUntilNextRefresh();
 }
 
 void loop() {}
