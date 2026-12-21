@@ -342,14 +342,31 @@ def countdown_pill(d, label, left, right):
         options = ["Congrats, graduate!", "Congrats!"]
     else:
         options = [f"{title} has passed", "Passed"]
+    cap = label == "graduation"
+    cap_space = CAP_W + 8 if cap else 0
     S.set_font("InterBodyBold")
     for o in options:
-        pw = S.width(o) + 22
+        tw = S.width(o)
+        pw = tw + 22 + cap_space
         if pw > right - left: continue
         px = (left + right - pw) // 2
         S.fill_round_rect(px, CPILL_Y, pw, CPILL_H, CPILL_H // 2, BLACK)
-        S.set_color(WHITE); draw_centered(o, px + pw // 2, CPILL_TEXT_Y); S.set_color(BLACK)
+        if cap: grad_cap(px + 12, CPILL_Y + CPILL_H // 2)
+        S.set_color(WHITE); draw_centered(o, px + 11 + cap_space + tw // 2, CPILL_TEXT_Y); S.set_color(BLACK)
         return
+
+
+CAP_W = 26
+
+
+def grad_cap(x, cy):
+    S.fill_round_rect(x + 7, cy - 2, 13, 9, 3, WHITE)
+    S.tri((x - 1, cy - 4), (x + 13, cy - 12), (x + 27, cy - 4), BLACK)
+    S.tri((x - 1, cy - 4), (x + 13, cy + 4), (x + 27, cy - 4), BLACK)
+    S.tri((x + 1, cy - 4), (x + 13, cy - 10), (x + 25, cy - 4), WHITE)
+    S.tri((x + 1, cy - 4), (x + 13, cy + 2), (x + 25, cy - 4), WHITE)
+    S.line(x + 22, cy - 4, x + 22, cy + 5, WHITE); S.line(x + 23, cy - 4, x + 23, cy + 5, WHITE)
+    S.fill_rect(x + 21, cy + 5, 4, 4, WHITE)
 
 
 def rain_card(w, ai_text):

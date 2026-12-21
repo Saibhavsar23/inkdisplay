@@ -670,8 +670,23 @@ void drawWeatherCard(const Weather &w) {
   drawLeft(run, COL_L, RUN_Y, COL_R - COL_L, textWidth(run) <= COL_R - COL_L ? BODY_B : SMALL_B);
 }
 
-// Countdown: a black pill on the date line, between the date and the update times.
-// Tries the longest wording first and uses the first that fits the space.
+// A graduation cap, 26 px wide, white on the black pill. x is its left edge, cy the pill's middle.
+const int CAP_W = 26;
+void drawGradCap(int x, int cy) {
+  display.fillRoundRect(x + 7, cy - 2, 13, 9, 3, GxEPD_WHITE);  // the part that sits on the head
+  // The flat top: a black diamond 2 px bigger first, so there's a gap between it and the part below
+  display.fillTriangle(x - 1, cy - 4, x + 13, cy - 12, x + 27, cy - 4, GxEPD_BLACK);
+  display.fillTriangle(x - 1, cy - 4, x + 13, cy + 4, x + 27, cy - 4, GxEPD_BLACK);
+  display.fillTriangle(x + 1, cy - 4, x + 13, cy - 10, x + 25, cy - 4, GxEPD_WHITE);
+  display.fillTriangle(x + 1, cy - 4, x + 13, cy + 2, x + 25, cy - 4, GxEPD_WHITE);
+  // The tassel, hanging from the right corner
+  display.drawFastVLine(x + 22, cy - 4, 10, GxEPD_WHITE);
+  display.drawFastVLine(x + 23, cy - 4, 10, GxEPD_WHITE);
+  display.fillRect(x + 21, cy + 5, 4, 4, GxEPD_WHITE);
+}
+
+// Countdown: a black pill on the date line, between the date and the update times, with a
+// graduation cap when it's counting to graduation. Uses the longest wording that fits.
 void drawCountdownPill(long d, int left, int right) {
   String label = config.label;
   String title = label;
@@ -692,15 +707,19 @@ void drawCountdownPill(long d, int left, int right) {
     options[0] = title + " has passed";
     options[1] = "Passed";
   }
+  bool cap = label == "graduation";
+  int capSpace = cap ? CAP_W + 8 : 0;
   display.setFont(BODY_B);
   for (int i = 0; i < 3; i++) {
     if (!options[i].length()) continue;
-    int pw = textWidth(options[i]) + 22;
+    int tw = textWidth(options[i]);
+    int pw = tw + 22 + capSpace;
     if (pw > right - left) continue;
     int px = (left + right - pw) / 2;
     display.fillRoundRect(px, CPILL_Y, pw, CPILL_H, CPILL_H / 2, GxEPD_BLACK);
+    if (cap) drawGradCap(px + 12, CPILL_Y + CPILL_H / 2);
     display.setTextColor(GxEPD_WHITE);
-    drawCentered(options[i], px + pw / 2, CPILL_TEXT_Y);
+    drawCentered(options[i], px + 11 + capSpace + tw / 2, CPILL_TEXT_Y);
     display.setTextColor(GxEPD_BLACK);
     return;
   }
