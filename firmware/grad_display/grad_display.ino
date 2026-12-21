@@ -47,7 +47,7 @@ const int NO_DATA = -999;
 struct Hour {
   int8_t day, hour;  // day 0 = today
   uint8_t chance, code;
-  float amount, rain, snow, temp, gust;  // inches, inches, inches, F, mph
+  float amount, rain, snow, temp, feels, wind, gust;  // inches; F (feels = feels-like); mph
 };
 Hour hours[FORECAST_DAYS * 24];
 int hourCount = 0;
@@ -66,16 +66,33 @@ struct Storm {
   int hours = 0;
 };
 
+// When you run: 2:30 PM on school days, 9 AM on weekends (rain is checked for 2 hours from then)
+const int WEEKDAY_RUN_HOUR = 14, WEEKDAY_RUN_MIN = 30;
+const int WEEKEND_RUN_HOUR = 9, WEEKEND_RUN_MIN = 0;
+
+// Conditions for a run
+struct Run {
+  int hour = WEEKDAY_RUN_HOUR, minute = WEEKDAY_RUN_MIN;  // when it starts
+  int temp = NO_DATA, feels = NO_DATA, wind = 0, code = 0;
+  int chance = 0;       // highest rain chance during the run, %
+  int rainHour = -1;    // hour rain is likely to start during the run, or -1
+};
+
 struct Weather {
   bool ok = false;
-  int temp = 0, hi = 0, lo = 0, code = 0;
+  int temp = 0, feels = 0, hi = 0, lo = 0, code = 0;  // feels = feels-like right now
   bool isDay = true;  // for a sun or moon icon
-  int runTemp = NO_DATA, runCode = 0, runChance = 0;  // tomorrow at 2:30 PM
+  int tmrwHi = NO_DATA;
+  int tonightLow = NO_DATA, tonightFeels = NO_DATA;  // coldest from now until 7 AM
+  Run run[2];                                         // [0] today, [1] tomorrow
   Storm storm;
   int weekday = 0;                        // today, 0 = Sunday
   // Local date and time as reported by the weather API (a backup for the time servers)
   int year = 0, month = 0, day = 0, hour = 12, minute = 0;
 };
+
+// (Functions go below the structs: Arduino puts its automatic declarations above the first one.)
+bool isWeekend(int weekday) { return weekday == 0 || weekday == 6; }
 
 const char* describeCode(int c) {
   if (c == 0) return "Clear";
@@ -137,9 +154,9 @@ Weather fetchWeather() {
   HTTPClient http;
   String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(config.latitude, 2) +
                "&longitude=" + String(config.longitude, 2) +
-               "&current=temperature_2m,weather_code,is_day"
-               "&hourly=temperature_2m,precipitation_probability,precipitation,rain,showers,snowfall,"
-               "weather_code,wind_gusts_10m"
+               "&current=temperature_2m,apparent_temperature,weather_code,is_day"
+               "&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,rain,"
+               "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m"
                "&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto"
                "&forecast_days=" + String(FORECAST_DAYS);
   if (!http.begin(client, url)) return w;
@@ -147,6 +164,7 @@ Weather fetchWeather() {
     JsonDocument doc;
     if (!deserializeJson(doc, http.getString())) {
       w.temp = lroundf(doc["current"]["temperature_2m"].as<float>());
+      w.feels = lroundf(doc["current"]["apparent_temperature"] | (float)w.temp);
       w.code = doc["current"]["weather_code"].as<int>();
       w.isDay = (doc["current"]["is_day"] | 1) == 1;
       // Local date like "2026-12-19T23:00" - used as a backup if time servers fail
@@ -170,7 +188,8 @@ void readHourly(JsonObject hourly, Weather &w) {
   JsonArray chance = hourly["precipitation_probability"], total = hourly["precipitation"];
   JsonArray rain = hourly["rain"], showers = hourly["showers"], snow = hourly["snowfall"];
   JsonArray code = hourly["weather_code"], gust = hourly["wind_gusts_10m"];
-  float hiT = -1000, loT = 1000, run14 = -1000, run15 = -1000;
+  JsonArray feels = hourly["apparent_temperature"], wind = hourly["wind_speed_10m"];
+  float hiT = -1000, loT = 1000, tmrwHiT = -1000;
   String date;
   int day = -1;
   hourCount = 0;
@@ -189,20 +208,56 @@ void readHourly(JsonObject hourly, Weather &w) {
     h.snow = snow[i] | 0.0f;
     h.temp = temp[i] | -1000.0f;
     h.gust = gust[i] | 0.0f;
+    h.feels = feels[i] | h.temp;
+    h.wind = wind[i] | 0.0f;
 
     if (h.temp > -1000 && day == 0) {
       hiT = max(hiT, h.temp);
       loT = min(loT, h.temp);
     }
-    if (day == 1) {  // tomorrow's 2:30 PM run
-      if (h.hour == 14) run14 = h.temp;
-      if (h.hour == 15) { run15 = h.temp; w.runCode = h.code; }
-      if (h.hour >= 15 && h.hour <= 17) w.runChance = max(w.runChance, (int)h.chance);  // 2-5 PM
-    }
+    if (h.temp > -1000 && day == 1) tmrwHiT = max(tmrwHiT, h.temp);
   }
   if (hiT > -1000) { w.hi = lroundf(hiT); w.lo = lroundf(loT); }
-  if (run14 > -1000 && run15 > -1000) w.runTemp = lroundf((run14 + run15) / 2);  // halfway = 2:30
+  if (tmrwHiT > -1000) w.tmrwHi = lroundf(tmrwHiT);
+  for (int d = 0; d < 2; d++) w.run[d] = runFor(d, isWeekend((w.weekday + d) % 7));
+  findTonight(w);
   findStorm(w);
+}
+
+// The run on day d (0 today, 1 tomorrow). For a :30 start, temperatures are halfway between the
+// hours either side. Rain comes from the next 2-3 entries (each covers the hour before its time).
+Run runFor(int d, bool weekend) {
+  Run r;
+  r.hour = weekend ? WEEKEND_RUN_HOUR : WEEKDAY_RUN_HOUR;
+  r.minute = weekend ? WEEKEND_RUN_MIN : WEEKDAY_RUN_MIN;
+  const Hour *a = findHour(d, r.hour), *b = findHour(d, r.minute ? r.hour + 1 : r.hour);
+  if (!a || !b) return r;
+  r.temp = lroundf((a->temp + b->temp) / 2);
+  r.feels = lroundf((a->feels + b->feels) / 2);
+  r.wind = lroundf((a->wind + b->wind) / 2);
+  r.code = b->code;
+  for (int hour = r.hour + 1; hour <= r.hour + (r.minute ? 3 : 2); hour++) {
+    const Hour *h = findHour(d, hour);
+    if (!h) continue;
+    r.chance = max(r.chance, (int)h->chance);
+    if (r.rainHour < 0 && isWet(*h)) r.rainHour = hour - 1;
+  }
+  return r;
+}
+
+// Tonight's low (and feels-like low): from now until 7 AM
+void findTonight(Weather &w) {
+  int untilDay = w.hour < 5 ? 0 : 1;
+  float lo = 1000, feelsLo = 1000;
+  for (int i = 0; i < hourCount; i++) {
+    const Hour &h = hours[i];
+    bool future = h.day > 0 || h.hour > w.hour;
+    bool beforeMorning = h.day < untilDay || (h.day == untilDay && h.hour <= 7);
+    if (!future || !beforeMorning || h.temp <= -1000) continue;
+    lo = min(lo, h.temp);
+    feelsLo = min(feelsLo, h.feels);
+  }
+  if (lo < 1000) { w.tonightLow = lroundf(lo); w.tonightFeels = lroundf(feelsLo); }
 }
 
 // Same rule as scripts/make_summary.py: measurable with a 30%+ chance, or a 70%+ chance
@@ -462,6 +517,7 @@ const int ROW_Y = 94, ROW_STEP = 24, RUN_LABEL_Y = 168, RUN_Y = 193;
 const int BAND_H = 32, HEAD_Y = 69, FACTS_Y = 102;
 const int AI_BIG_Y = 127, LINE_BIG = 23, AI_SMALL_Y = 125, LINE_SMALL = 18;  // 4 big or 5 small lines
 const int PILL_Y = 213, PILL_H = 26, PILL_TEXT_Y = 232, TEXT1_Y = 234, TEXT2_Y = 262;
+const int BANNER_Y = 209;  // top of the black alert banner
 const int WEA_X = 20, WEA_W = 334;   // weather
 const int RAIN_X = 364, RAIN_W = 408;  // rain/snow (scripts/gfxfont.py STORM uses its inner width)
 const int PAD = 14;                  // space inside a card
@@ -617,17 +673,29 @@ void drawMiniIcon(int code, bool day, int cx, int cy) {
   }
 }
 
+bool isSnowCode(int c) { return (c >= 71 && c <= 77) || c == 85 || c == 86; }
+
+String runTime(const Run &r) {  // "2:30" or "9:00"
+  char out[8];
+  snprintf(out, sizeof(out), "%d:%02d", r.hour % 12 ? r.hour % 12 : 12, r.minute);
+  return out;
+}
+
 void drawWeatherCard(const Weather &w) {
   drawCard(WEA_X, WEA_W);
-  drawLeft("Now", WEA_X + PAD, LABEL_Y, 100, SMALL_B);
   if (!w.ok) {
+    drawLeft("Now", WEA_X + PAD, LABEL_Y, 100, SMALL_B);
     display.setFont(BODY);
     drawCentered("Weather unavailable", WEA_X + WEA_W / 2, CARD_Y + 86);
     return;
   }
-  drawWeatherIcon(w.code, w.isDay, ICON_X, ICON_Y);
+  const int leftW = SPLIT - 12 - WEA_X - PAD;
+  const int minutes = w.hour * 60 + w.minute;
+  const bool evening = minutes >= 16 * 60 + 30 || w.hour < 5;
 
-  // Big temperature, right of the icon, kept left of the split line
+  // Left: "Now: Clear", icon and big temperature, feels-like, then today's high/low or tonight's low
+  drawLeft(String("Now: ") + describeCode(w.code), WEA_X + PAD, LABEL_Y, leftW, SMALL_B);
+  drawWeatherIcon(w.code, w.isDay, ICON_X, ICON_Y);
   display.setFont(HERO);
   String t = String(w.temp) + HERO_DEG;
   int tx = min(98, SPLIT - 10 - textWidth(t));
@@ -636,38 +704,58 @@ void drawWeatherCard(const Weather &w) {
   display.setCursor(tx - x1, TEMP_Y);
   display.print(t);
 
-  drawLeft(describeCode(w.code), WEA_X + PAD, DESC_Y, SPLIT - 12 - WEA_X - PAD, BODY_B);
-  String hl = "High " + String(w.hi) + DEG + "  Low " + String(w.lo) + DEG;
-  const int hlW = SPLIT - 12 - WEA_X - PAD;
+  String feels = "Feels like " + String(w.feels) + DEG;
+  display.setFont(BODY_B);
+  drawLeft(feels, WEA_X + PAD, DESC_Y, leftW, textWidth(feels) <= leftW ? BODY_B : SMALL_B);
+  String hl = evening && w.tonightLow != NO_DATA ? "Low tonight " + String(w.tonightLow) + DEG
+                                                 : "High " + String(w.hi) + DEG + "  Low " + String(w.lo) + DEG;
   display.setFont(BODY);
-  drawLeft(hl, WEA_X + PAD, HL_Y, hlW, textWidth(hl) <= hlW ? BODY : SMALL);
+  drawLeft(hl, WEA_X + PAD, HL_Y, leftW, textWidth(hl) <= leftW ? BODY : SMALL);
 
   display.drawFastVLine(SPLIT, CARD_Y + 30, CARD_H - 44, GxEPD_BLACK);
   const int COL_L = SPLIT + 12, COL_R = WEA_X + WEA_W - 12;
 
-  // Right column. Morning: the rest of today, every 2 hours. Afternoon: tomorrow and the run.
-  bool morning = w.hour < 12;
-  drawLeft(morning ? "Today" : "Tomorrow", COL_L, LABEL_Y, COL_R - COL_L, SMALL_B);
-  const int todayHours[] = {8, 10, 12, 14, 16, 18, 20}, tmrwHours[] = {7, 14, 17};
-  int row = 0;
-  for (int k = 0; k < (morning ? 7 : 3) && row < (morning ? 5 : 3); k++) {
-    int hour = morning ? todayHours[k] : tmrwHours[k];
-    if (morning && hour <= w.hour) continue;
-    const Hour *h = findHour(morning ? 0 : 1, hour);
-    int y = ROW_Y + row * ROW_STEP;
-    drawLeft(shortHour(hour), COL_L, y, 40, SMALL);
-    if (h) drawMiniIcon(h->code, hour >= 7 && hour <= 17, COL_L + 50, y - 6);
-    display.setFont(BODY_B);
-    drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
-    row++;
+  // Right column: before noon, the rest of today every 2 hours; after noon, tomorrow and its run
+  // (2:30, or 9:00 when tomorrow is a weekend day)
+  if (w.hour < 12) {
+    drawLeft("Today", COL_L, LABEL_Y, COL_R - COL_L, SMALL_B);
+    const int todayHours[] = {8, 10, 12, 14, 16, 18, 20};
+    int row = 0;
+    for (int k = 0; k < 7 && row < 5; k++) {
+      int hour = todayHours[k];
+      if (hour <= w.hour) continue;
+      const Hour *h = findHour(0, hour);
+      int y = ROW_Y + row * ROW_STEP;
+      drawLeft(shortHour(hour), COL_L, y, 40, SMALL);
+      if (h) drawMiniIcon(h->code, hour >= 7 && hour <= 17, COL_L + 50, y - 6);
+      display.setFont(BODY_B);
+      drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
+      row++;
+    }
+  } else {
+    drawLeft("Tomorrow", COL_L, LABEL_Y, COL_R - COL_L, SMALL_B);
+    const int tmrwHours[] = {7, 14, 17};
+    for (int k = 0; k < 3; k++) {
+      const Hour *h = findHour(1, tmrwHours[k]);
+      int y = ROW_Y + k * ROW_STEP;
+      drawLeft(shortHour(tmrwHours[k]), COL_L, y, 40, SMALL);
+      if (h) drawMiniIcon(h->code, tmrwHours[k] <= 17, COL_L + 50, y - 6);
+      display.setFont(BODY_B);
+      drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
+    }
+    // Tomorrow's run: "Run 2:30" with a sky icon (or the rain chance), then "47°  feels 36°"
+    const Run &r = w.run[1];
+    drawLeft("Run " + runTime(r), COL_L, RUN_LABEL_Y, COL_R - COL_L, SMALL);
+    if (r.chance >= 30) {
+      display.setFont(SMALL_B);
+      drawRight(String(r.chance) + "%", COL_R, RUN_LABEL_Y);
+    } else {
+      drawMiniIcon(r.code, true, COL_R - 10, RUN_LABEL_Y - 6);
+    }
+    drawLeft(tempText(r.temp), COL_L, RUN_Y, 50, BODY_B);
+    display.setFont(SMALL);
+    drawRight("feels " + tempText(r.feels), COL_R, RUN_Y);
   }
-  if (morning) return;  // the run line is for the afternoon
-  drawLeft("Run 2:30", COL_L, RUN_LABEL_Y, COL_R - COL_L, SMALL);
-  bool snowy = (w.runCode >= 71 && w.runCode <= 77) || w.runCode == 85 || w.runCode == 86;
-  String sky = w.runChance >= 30 ? String(snowy ? "snow " : "rain ") + w.runChance + "%" : String(shortSky(w.runCode));
-  String run = tempText(w.runTemp) + " " + sky;
-  display.setFont(BODY_B);
-  drawLeft(run, COL_L, RUN_Y, COL_R - COL_L, textWidth(run) <= COL_R - COL_L ? BODY_B : SMALL_B);
 }
 
 // A graduation cap, 26 px wide, white on the black pill. x is its left edge, cy the pill's middle.
@@ -780,8 +868,138 @@ void drawRainCard(const Weather &w, const String &aiText) {
   }
 }
 
+// ---------- Alerts ----------
+// Something notable coming? Returns a short warning for the bottom banner, or "" if nothing.
+// Up to two, most important first.
+const float ALERT_STORM_RAIN = 0.5, ALERT_STORM_SNOW = 1.0;  // a storm worth a warning, inches
+const float ALERT_HEAVY_RAIN = 1.0;   // inches in the next 24 hours
+const int ALERT_GUST = 40;            // mph in the next 12 hours
+const int ALERT_COLD = 10, ALERT_HEAT = 95;  // feels-like, F, in the next 12 hours
+const int ALERT_VS_NORMAL = 12;       // degrees from the normal high for the date
+const int ALERT_TOMORROW_CHANGE = 15; // degrees between today's and tomorrow's high
+const float ALERT_SNOW_DAY = 2.0;     // inches overnight before a school day
+
+String timeLabel(const Weather &w, int day, int hour) {  // "10 AM", "Thu 10 AM"
+  return day == 0 ? fmtHour(hour) : dayLabel(w, day, true) + " " + fmtHour(hour);
+}
+
+String findAlert(const Weather &w, const Summary &summary) {
+  if (!w.ok) return "";
+  String out[2];
+  int n = 0;
+  auto add = [&](const String &text) { if (n < 2) out[n++] = text; };
+
+  int first = 0;  // first hour that hasn't finished yet
+  while (first < hourCount && hours[first].day == 0 && hours[first].hour <= w.hour) first++;
+  bool weekendTomorrow = isWeekend((w.weekday + 1) % 7);
+  const Storm &s = w.storm;
+  int hoursAway = (s.startDay * 24 + s.startHour) - w.hour;
+
+  // 1. Snow day: lots of snow tonight before a school day (shown from noon on)
+  if (!weekendTomorrow && w.hour >= 12) {
+    float snow = 0;
+    for (int i = first; i < hourCount; i++) {
+      const Hour &h = hours[i];
+      if (h.day > 1 || (h.day == 1 && h.hour > 7)) break;
+      if (h.day == 1 || h.hour >= 18) snow += h.snow;
+    }
+    if (snow >= ALERT_SNOW_DAY) add("Possible snow day: about " + String(snow, 0) + " in of snow overnight");
+  }
+
+  // 2. A real storm starting within 12 hours (or going on now)
+  bool stormAlert = s.found && hoursAway <= 12 &&
+                    (s.rain >= ALERT_STORM_RAIN || s.snow >= ALERT_STORM_SNOW || s.thunder || s.ice ||
+                     s.gust >= ALERT_GUST);
+  if (stormAlert) {
+    bool now = s.startDay == 0 && s.startHour <= w.hour;
+    String text = String(precipType(s)) + (now ? " now" : " from " + timeLabel(w, s.startDay, s.startHour)) +
+                  " until " + timeLabel(w, s.endDay, s.endHour);
+    String amount = precipAmount(s);
+    if (amount.length()) text += ", " + amount;
+    if (s.gust >= ALERT_GUST) text += ", gusts to " + String(s.gust) + " mph";
+    add(text);
+  }
+
+  // 3-5. The next 12 hours (24 for rain): heavy rain, high winds, extreme feels-like
+  float rain24 = 0;
+  int gust = 0, gustAt = -1, coldAt = -1, hotAt = -1;
+  float cold = 1000, hot = -1000;
+  for (int i = first; i < hourCount && i < first + 24; i++) {
+    const Hour &h = hours[i];
+    rain24 += h.amount;
+    if (i >= first + 12) continue;
+    if (h.gust > gust) { gust = lroundf(h.gust); gustAt = i; }
+    if (h.feels < cold) { cold = h.feels; coldAt = i; }
+    if (h.feels > hot) { hot = h.feels; hotAt = i; }
+  }
+  if (!stormAlert && rain24 >= ALERT_HEAVY_RAIN) add("Heavy rain: " + String(rain24, 1) + " in in the next 24 hours");
+  if (gust >= ALERT_GUST && !(stormAlert && s.gust >= ALERT_GUST)) {
+    add("High winds: gusts to " + String(gust) + " mph around " + timeLabel(w, hours[gustAt].day, hours[gustAt].hour));
+  }
+  if (coldAt >= 0 && cold <= ALERT_COLD) {
+    add("Very cold: feels like " + String(lroundf(cold)) + DEG + " around " +
+        timeLabel(w, hours[coldAt].day, hours[coldAt].hour) + " (real temp " + String(lroundf(hours[coldAt].temp)) + DEG + ")");
+  }
+  if (hotAt >= 0 && hot >= ALERT_HEAT) {
+    add("Heat: feels like " + String(lroundf(hot)) + DEG + " around " +
+        timeLabel(w, hours[hotAt].day, hours[hotAt].hour) + " (real temp " + String(lroundf(hours[hotAt].temp)) + DEG + ")");
+  }
+
+  // 6. Far from normal for the date (today's high before 4:30 PM, tomorrow's after)
+  bool evening = w.hour * 60 + w.minute >= 16 * 60 + 30;
+  int high = evening ? w.tmrwHi : w.hi;
+  if (summary.normalHigh != -999 && high != NO_DATA) {
+    int diff = high - summary.normalHigh;
+    String when = evening ? "Tomorrow" : "Today";
+    if (diff <= -ALERT_VS_NORMAL) add(when + " is much colder than normal: high " + high + DEG + ", normal " + summary.normalHigh + DEG);
+    if (diff >= ALERT_VS_NORMAL) add(when + " is much warmer than normal: high " + high + DEG + ", normal " + summary.normalHigh + DEG);
+  }
+
+  // 7. A big change tomorrow (afternoon and evening)
+  if (w.hour >= 12 && w.tmrwHi != NO_DATA) {
+    int change = w.tmrwHi - w.hi;
+    if (abs(change) >= ALERT_TOMORROW_CHANGE) {
+      add("Tomorrow: " + String(abs(change)) + DEG + (change < 0 ? " colder" : " warmer") + ", high " + w.tmrwHi + DEG);
+    }
+  }
+
+  // 8. Raining right now (if it isn't already covered by the storm warning)
+  if (!stormAlert && first < hourCount && isWet(hours[first])) {
+    int end = first;
+    while (end + 1 < hourCount && isWet(hours[end + 1])) end++;
+    add(String(isSnowCode(hours[first].code) ? "Snowing" : "Raining") + " now, until about " +
+        timeLabel(w, hours[end].day, hours[end].hour));
+  }
+
+  if (!n) return "";
+  return n == 1 ? out[0] : out[0] + ". " + out[1];
+}
+
+// Bottom banner, white on black, with a warning sign
+void drawAlertBanner(const String &alert) {
+  display.fillRoundRect(20, BANNER_Y, 752, 272 - BANNER_Y - 2, 10, GxEPD_BLACK);
+  // Warning sign: a white triangle with a black "!"
+  const int ix = 34, iy = BANNER_Y + 12;
+  display.fillTriangle(ix + 14, iy, ix, iy + 26, ix + 28, iy + 26, GxEPD_WHITE);
+  display.fillRect(ix + 12, iy + 8, 4, 10, GxEPD_BLACK);
+  display.fillRect(ix + 12, iy + 20, 4, 3, GxEPD_BLACK);
+  const int x = 76, maxW = 772 - 14 - x;
+  String lines[2];
+  const GFXfont *font = wrapFitted(alert, maxW, lines, BODY_B, 2, SMALL_B, 2);
+  display.setTextColor(GxEPD_WHITE);
+  // One line: centre it in the banner. Two: the usual two baselines.
+  if (!lines[1].length()) {
+    drawLeft(lines[0], x, BANNER_Y + 38, maxW, font);
+  } else {
+    drawLeft(lines[0], x, BANNER_Y + 26, maxW, font);
+    drawLeft(lines[1], x, BANNER_Y + 52, maxW, font);
+  }
+  display.setTextColor(GxEPD_BLACK);
+}
+
 void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxLabel,
-                const String &boxText, const String &stormText, const String &aiTime) {
+                const String &boxText, const String &stormText, const String &aiTime,
+                const String &alert) {
   display.setRotation(0);  // 792 wide x 272 tall. Use 2 to flip 180 degrees.
   display.setTextWrap(false);
   display.setFullWindow();
@@ -816,7 +1034,12 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     drawWeatherCard(w);
     drawRainCard(w, stormText);
 
-    // Bottom: a black label pill ("News 2/3", "Today"), then two lines in the biggest font that fits
+    // Bottom: an alert banner if something notable is coming. Otherwise a black label pill
+    // ("News 2/3", "Today"), then two lines in the biggest font that fits.
+    if (alert.length()) {
+      drawAlertBanner(alert);
+      continue;
+    }
     int textX = 20;
     if (boxLabel.length()) {
       display.setFont(SMALL_B);
@@ -887,7 +1110,10 @@ void setup() {
 
   // Box text: your config.json message if set, else today's AI summary: the weather line
   // before noon, and after noon one of the news stories, a different one each refresh
-  // The label pill beside it says which: "Note", "Today", or "News 2/3"
+  // The label pill beside it says which: "Note", "Today", or "News 2/3".
+  // An alert replaces it for that refresh (and the news rotation waits).
+  String alert = findAlert(w, summary);
+  if (alert.length()) Serial.println("Alert: " + alert);
   String boxText = config.message, boxLabel = boxText.length() ? "Note" : "";
   if (!boxText.length() && haveTime) {
     char today[16];
@@ -897,7 +1123,7 @@ void setup() {
     } else if (now.tm_hour < 12) {
       boxText = summary.morning;
       boxLabel = "Today";
-    } else if (summary.newsCount) {
+    } else if (summary.newsCount && !alert.length()) {
       int i = nextNewsIndex(summary);
       boxText = summary.news[i];
       boxLabel = "News " + String(i + 1) + "/" + summary.newsCount;
@@ -908,7 +1134,7 @@ void setup() {
   display.init(115200);
 
   drawScreen(haveTime, now, w, boxLabel, boxText, stormTextFor(w, summary),
-             aiTimeLabel(summary, haveTime, now));
+             aiTimeLabel(summary, haveTime, now), alert);
   display.hibernate();
   esp_ota_mark_app_valid_cancel_rollback();  // got this far, so keep this firmware
   sleepMinutes(config.refreshMinutes);

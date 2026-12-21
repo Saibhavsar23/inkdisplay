@@ -26,7 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_CHARS = 110  # the bottom box: two lines
 STORM_CHARS = 140  # the rain/snow card: four lines
 NEWS_COUNT = 3
-RUN_HOURS = (14, 15, 16)  # forecast hours that cover a 2:30-4:30 PM run
+# When the run is: 2:30-4:30 PM on school days, 9-11 AM on weekends (same as the board)
+RUNS = {"weekday": ((14, 15, 16), "2:30-4:30 PM"), "weekend": ((9, 10, 11), "9-11 AM")}
+
+
+def run_for(data):
+    weekend = datetime.fromisoformat(data["current"]["time"]).weekday() >= 5
+    return RUNS["weekend" if weekend else "weekday"]
 FEEDS = [
     "https://feeds.npr.org/1001/rss.xml",
     "https://feeds.bbci.co.uk/news/world/rss.xml",
@@ -57,21 +63,46 @@ def forecast(cfg):
         "&current=temperature_2m"
         "&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,"
         "rain,showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m"
-        "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
+        "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,"
+        "precipitation_probability_max,weather_code"
         "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
         "&timezone=auto&forecast_days=7"
     )
     return json.loads(get(url))
 
 
-def weather_text(data):
+def normals(cfg, today):
+    """Normal high and low for this date: the average over the last 10 years, within a week either side.
+    The board compares the forecast with these to flag unusually cold or warm days."""
+    loc = cfg["location"]
+    url = (
+        "https://archive-api.open-meteo.com/v1/archive"
+        f"?latitude={loc['latitude']}&longitude={loc['longitude']}"
+        f"&start_date={today.year - 10}-01-01&end_date={today.year - 1}-12-31"
+        "&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto"
+    )
+    d = json.loads(get(url))["daily"]
+    doy = today.timetuple().tm_yday
+    highs, lows = [], []
+    for t, hi, lo in zip(d["time"], d["temperature_2m_max"], d["temperature_2m_min"]):
+        gap = abs(datetime.fromisoformat(t).timetuple().tm_yday - doy)
+        if min(gap, 365 - gap) <= 7 and hi is not None and lo is not None:
+            highs.append(hi)
+            lows.append(lo)
+    return {"high": round(sum(highs) / len(highs)), "low": round(sum(lows) / len(lows))}
+
+
+def weather_text(data, normal=None):
     d, h = data["daily"], data["hourly"]
     lines = [
-        f"Today: {describe(d['weather_code'][0])}, high {round(d['temperature_2m_max'][0])}F, "
-        f"low {round(d['temperature_2m_min'][0])}F, "
+        f"Today: {describe(d['weather_code'][0])}, high {round(d['temperature_2m_max'][0])}F "
+        f"(feels like {round(d['apparent_temperature_max'][0])}F), "
+        f"low {round(d['temperature_2m_min'][0])}F (feels like {round(d['apparent_temperature_min'][0])}F), "
         f"chance of rain {d['precipitation_probability_max'][0]}%."
     ]
-    for i in RUN_HOURS:
+    if normal:
+        lines.append(f"Normal for this date: high {normal['high']}F, low {normal['low']}F.")
+    for i in run_for(data)[0]:
         lines.append(
             f"{h['time'][i][11:]}: {round(h['temperature_2m'][i])}F "
             f"(feels like {round(h['apparent_temperature'][i])}F), {describe(h['weather_code'][i])}, "
@@ -156,8 +187,9 @@ def phases(h, first, last):
             end = datetime.fromisoformat(h["time"][i - 1])
             gust = max(round(h["wind_gusts_10m"][k]) for k in range(start, i))
             temps = [round(h["temperature_2m"][k]) for k in range(start, i)]
+            feels = [round(h["apparent_temperature"][k]) for k in range(start, i)]
             out.append(f"{clock(begin)} to {clock(end)}: {hour_kind(h, start)} "
-                       f"({min(temps)}-{max(temps)}F, gusts to {gust} mph)")
+                       f"({min(temps)}-{max(temps)}F, feels like {min(feels)}-{max(feels)}F, gusts to {gust} mph)")
             start = i
     return out
 
@@ -170,8 +202,8 @@ def storm_prompt(data, event):
         rows.append(
             f"{clock(start)}-{(start.hour + 1) % 12 or 12}: {h['precipitation'][i]:.2f} in "
             f"(snow {h['snowfall'][i]:.1f} in), chance {h['precipitation_probability'][i]}%, "
-            f"{describe(h['weather_code'][i])}, {round(h['temperature_2m'][i])}F, "
-            f"gusts {round(h['wind_gusts_10m'][i])} mph"
+            f"{describe(h['weather_code'][i])}, {round(h['temperature_2m'][i])}F "
+            f"(feels like {round(h['apparent_temperature'][i])}F), gusts {round(h['wind_gusts_10m'][i])} mph"
         )
     peak = max(idx, key=lambda i: h["precipitation"][i])
     gust = max(idx, key=lambda i: h["wind_gusts_10m"][i])
@@ -195,7 +227,8 @@ def storm_prompt(data, event):
         "them. Tell the story of the storm in order, stage by stage: how it starts, how it builds or eases, "
         "the worst stretch with day and time, strong wind, and any change to snow or ice, including within "
         "a day after it ends. Use day names and times from the data exactly (like Thu 3a-1p); never dates. "
-        "Skip one-hour blips. Weather only: no advice, nothing about travel or activities.\n"
+        "Skip one-hour blips. If you mention a feels-like temperature, label it (feels 30F) so it isn't "
+        "mistaken for the real one. Weather only: no advice, nothing about travel or activities.\n"
         "Example of the style: Drizzle Wed night, heavy rain Thu AM, gusts 60. Snow Fri."
     )
 
@@ -224,15 +257,17 @@ STYLE = (
 )
 
 
-def weather_prompt(text):
+def weather_prompt(text, run):
     return (
         f"{STYLE} Reply with one or two short sentences, at most {MAX_CHARS} characters in total "
         f"(about {words(MAX_CHARS) - 1} words).\n\n"
         f"Today's forecast:\n{text}\n\n"
-        "Say what today's weather is like, then what it will be like for a run between "
-        "2:30 and 4:30 PM, with what to wear for the run. Be specific: numbers, not adjectives.\n"
-        "Example of the style: Overcast today, 24-42F. Run 2:30-4:30: clear, 39-42F, feels 32-34F; "
-        "wear tights, layers, gloves."
+        "Say what today's weather is like, then what it will be like for a run from "
+        f"{run}, with what to wear for the run. Be specific: numbers, not adjectives. "
+        "Whenever you give a feels-like temperature, label it so it can't be mistaken for the real one "
+        "(42F, feels 34F). If today is far from normal for the date, say so briefly.\n"
+        "Example of the style: Overcast today, 24-42F (feels 18-36F). Run 2:30-4:30: clear, 40F, "
+        "feels 33F; wear tights, layers, gloves."
     )
 
 
@@ -324,14 +359,19 @@ def main():
     news_only = "--news-only" in sys.argv
     data = forecast(cfg)
     event = find_event(data)
+    try:
+        normal = normals(cfg, datetime.fromisoformat(data["current"]["time"]))
+    except Exception as e:  # the board just skips the "colder than normal" alert without it
+        print(f"Normals failed: {e}", file=sys.stderr)
+        normal = None
     prompts = {"news": news_prompt(headlines())}
     if event:
         prompts["storm"] = storm_prompt(data, event)
     if not news_only:
-        prompts["morning"] = weather_prompt(weather_text(data))
+        prompts["morning"] = weather_prompt(weather_text(data, normal), run_for(data)[1])
 
     if "--dry-run" in sys.argv:
-        print("Next event:", event)
+        print("Next event:", event, "| normals:", normal)
         for name, prompt in prompts.items():
             print(f"===== {name} =====\n{prompt}\n")
         return
@@ -352,6 +392,7 @@ def main():
         "news": news,
         "afternoon": news[0] if news else "",  # for firmware v2 and older
         "storm": None,
+        "normals": normal,  # normal high/low for this date, for the "colder than normal" alert
     }
     if event:
         summary["storm"] = {"start": event["start"], "end": event["end"],

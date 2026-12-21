@@ -5,6 +5,7 @@ the drawing code in grad_display.ino: if you change one, change the other.
 Usage: python scripts/preview.py [out.png] [--hour H] [--dry]   (needs Pillow)
   --hour H  pretend it's H o'clock (0-23), e.g. 9 for the morning text
   --dry     pretend there's no rain or snow coming
+  --alert T show the alert banner with text T (the board works out its own alerts)
 """
 
 import json
@@ -300,15 +301,20 @@ def wrap_lines_ok(text, max_w, n):
 
 def weather_card(w):
     draw_card(WEA_X, WEA_W)
-    draw_left("Now", WEA_X + PAD, LABEL_Y, 100, "InterSmallBold")
+    left_w = SPLIT - 12 - WEA_X - PAD
+    evening = w["hour"] * 60 >= 16 * 60 + 30 or w["hour"] < 5
+    draw_left(f"Now: {describe(w['code'])}", WEA_X + PAD, LABEL_Y, left_w, "InterSmallBold")
     draw_icon(w["code"], w["is_day"], ICON_X, ICON_Y)
     S.set_font("InterHero")
     t = f"{w['temp']}/"
     tx = min(98, SPLIT - 10 - S.width(t))
     x1, _, _, _ = S.bounds(t, 0, TEMP_Y)
     S.set_cursor(tx - x1, TEMP_Y); S.print(t)
-    draw_left(describe(w["code"]), WEA_X + PAD, DESC_Y, SPLIT - 12 - WEA_X - PAD, "InterBodyBold")
-    hl, hl_w = f"High {w['hi']}`  Low {w['lo']}`", SPLIT - 12 - WEA_X - PAD
+    feels = f"Feels like {w['feels']}`"
+    S.set_font("InterBodyBold")
+    draw_left(feels, WEA_X + PAD, DESC_Y, left_w, "InterBodyBold" if S.width(feels) <= left_w else "InterSmallBold")
+    hl = f"Low tonight {w['tonight']}`" if evening else f"High {w['hi']}`  Low {w['lo']}`"
+    hl_w = left_w
     S.set_font("InterBody")
     draw_left(hl, WEA_X + PAD, HL_Y, hl_w, "InterBody" if S.width(hl) <= hl_w else "InterSmall")
     S.line(SPLIT, CARD_Y + 30, SPLIT, CARD_Y + 30 + CARD_H - 44 - 1)
@@ -323,12 +329,13 @@ def weather_card(w):
         draw_mini_icon(code, 7 <= hour <= 17, col_l + 50, y - 6)
         S.set_font("InterBodyBold"); draw_right("--" if temp is None else f"{round(temp)}`", col_r, y)
     if morning: return
-    draw_left("Run 2:30", col_l, RUN_LABEL_Y, col_r - col_l, "InterSmall")
-    snowy = 71 <= w["run_code"] <= 77 or w["run_code"] in (85, 86)
-    sky = (f"{'snow' if snowy else 'rain'} {w['run_chance']}%" if w["run_chance"] >= 30 else short_sky(w["run_code"]))
-    run = f"{temp_text(w['run_temp'])} {sky}"
-    S.set_font("InterBodyBold")
-    draw_left(run, col_l, RUN_Y, col_r - col_l, "InterBodyBold" if S.width(run) <= col_r - col_l else "InterSmallBold")
+    draw_left(f"Run {w['run_time']}", col_l, RUN_LABEL_Y, col_r - col_l, "InterSmall")
+    if w["run_chance"] >= 30:
+        S.set_font("InterSmallBold"); draw_right(f"{w['run_chance']}%", col_r, RUN_LABEL_Y)
+    else:
+        draw_mini_icon(w["run_code"], True, col_r - 10, RUN_LABEL_Y - 6)
+    draw_left(temp_text(w["run_temp"]), col_l, RUN_Y, 50, "InterBodyBold")
+    S.set_font("InterSmall"); draw_right(f"feels {temp_text(w['run_feels'])}", col_r, RUN_Y)
 
 
 def countdown_pill(d, label, left, right):
@@ -404,7 +411,7 @@ def weather_from_forecast(cfg, hour_override):
     import make_summary as m
     d = m.forecast(cfg)
     url = ("https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}"
-           "&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit&timezone=auto").format(**cfg["location"])
+           "&current=temperature_2m,apparent_temperature,weather_code,is_day&temperature_unit=fahrenheit&timezone=auto").format(**cfg["location"])
     cur = json.loads(urllib.request.urlopen(url, timeout=20).read())["current"]
     if hour_override is not None: d["current"]["time"] = d["current"]["time"][:11] + f"{hour_override:02d}:00"
     h = d["hourly"]
@@ -412,13 +419,22 @@ def weather_from_forecast(cfg, hour_override):
     today = [(int(t[11:13]), h["temperature_2m"][i]) for i, t in enumerate(h["time"]) if t[:10] == h["time"][0][:10]]
     tmrw = {int(t[11:13]): i for i, t in enumerate(h["time"]) if t[:10] == h["time"][24][:10]}
     at = dict(today)
+    tmrw_weekend = (now + timedelta(days=1)).weekday() >= 5
+    rh = 9 if tmrw_weekend else 14
+    pair = (rh, rh) if tmrw_weekend else (14, 15)
+    rest = [i for i in (range(10, 12) if tmrw_weekend else range(15, 18))]
+    night = [h["temperature_2m"][i] for i, t in enumerate(h["time"])
+             if datetime.fromisoformat(t) > now and datetime.fromisoformat(t) <= (now + timedelta(days=0 if now.hour < 5 else 1)).replace(hour=7, minute=0)]
     w = {"temp": round(cur["temperature_2m"]), "code": cur["weather_code"], "is_day": cur["is_day"] == 1,
+         "feels": round(cur["apparent_temperature"]), "tonight": round(min(night)) if night else None,
+         "run_time": "9:00" if tmrw_weekend else "2:30",
+         "run_feels": round((h["apparent_temperature"][tmrw[pair[0]]] + h["apparent_temperature"][tmrw[pair[1]]]) / 2),
          "hi": round(max(at.values())), "lo": round(min(at.values())),
          "hours": {(day, int(t[11:13])): (h["temperature_2m"][i], h["weather_code"][i])
                    for i, t in enumerate(h["time"]) for day in (0, 1) if t[:10] == h["time"][day * 24][:10]},
-         "run_temp": round((h["temperature_2m"][tmrw[14]] + h["temperature_2m"][tmrw[15]]) / 2),
-         "run_code": h["weather_code"][tmrw[15]],
-         "run_chance": max(h["precipitation_probability"][tmrw[k]] or 0 for k in (15, 16, 17)),
+         "run_temp": round((h["temperature_2m"][tmrw[pair[0]]] + h["temperature_2m"][tmrw[pair[1]]]) / 2),
+         "run_code": h["weather_code"][tmrw[pair[1]]],
+         "run_chance": max(h["precipitation_probability"][tmrw[k]] or 0 for k in rest),
          "hour": now.hour, "weekday": (now.weekday() + 1) % 7, "storm": None}
     e = m.find_event(d)
     if e:
@@ -437,6 +453,24 @@ def weather_from_forecast(cfg, hour_override):
                       "chance": max(h["precipitation_probability"][i] for i in wet), "type": kind,
                       "amount": " + ".join(amount)}
     return w, now
+
+
+BANNER_Y = 209
+
+
+def alert_banner(alert):
+    S.fill_round_rect(20, BANNER_Y, 752, 272 - BANNER_Y - 2, 10, BLACK)
+    ix, iy = 34, BANNER_Y + 12
+    S.tri((ix + 14, iy), (ix, iy + 26), (ix + 28, iy + 26), WHITE)
+    S.fill_rect(ix + 12, iy + 8, 4, 10, BLACK); S.fill_rect(ix + 12, iy + 20, 4, 3, BLACK)
+    x = 76; max_w = 772 - 14 - x
+    font, lines = wrap_fitted(alert, max_w, "InterBodyBold", 2, "InterSmallBold", 2)
+    S.set_color(WHITE)
+    if not lines[1]:
+        draw_left(lines[0], x, BANNER_Y + 38, max_w, font)
+    else:
+        draw_left(lines[0], x, BANNER_Y + 26, max_w, font); draw_left(lines[1], x, BANNER_Y + 52, max_w, font)
+    S.set_color(BLACK)
 
 
 def main():
@@ -465,6 +499,12 @@ def main():
     weather_card(w)
     rain_card(w, (summary.get("storm") or {}).get("text", ""))
 
+    alert = args[args.index("--alert") + 1] if "--alert" in args else ""
+    if alert:
+        alert_banner(alert)
+        S.img.convert("1", dither=Image.NONE).save(out)
+        print("Saved", out)
+        return
     if now.hour < 12: label, text = "Today", summary["morning"]
     else: label, text = "News 1/3", summary["news"][0]
     S.set_font("InterSmallBold")

@@ -15,6 +15,7 @@ struct Summary {
   String news[MAX_NEWS];
   int newsCount = 0;
   String stormStart, stormEnd, stormText;  // the next rain/snow event, times like "2026-12-23T19:00"
+  int normalHigh = -999, normalLow = -999;  // normal for this date (10-year average); -999 = unknown
 };
 
 inline bool parseSummary(const String& json, Summary& s) {
@@ -22,20 +23,22 @@ inline bool parseSummary(const String& json, Summary& s) {
   if (deserializeJson(doc, json) || (doc["version"] | 0) != 1) return false;
   s.date = doc["date"] | "";
   s.generated = doc["generated"] | "";
-  s.morning = toPrintable(doc["morning"] | "", 160);
+  s.morning = toPrintable(doc["morning"] | "", 220);
   s.newsCount = 0;
   for (JsonVariant story : doc["news"].as<JsonArray>()) {
     if (s.newsCount == MAX_NEWS) break;
-    String text = toPrintable(story | "", 160);
+    String text = toPrintable(story | "", 220);
     if (text.length()) s.news[s.newsCount++] = text;
   }
   if (!s.newsCount) {  // older summary.json with one news line
-    String text = toPrintable(doc["afternoon"] | "", 160);
+    String text = toPrintable(doc["afternoon"] | "", 220);
     if (text.length()) s.news[s.newsCount++] = text;
   }
   s.stormStart = doc["storm"]["start"] | "";
   s.stormEnd = doc["storm"]["end"] | "";
-  s.stormText = toPrintable(doc["storm"]["text"] | "", 140);
+  s.stormText = toPrintable(doc["storm"]["text"] | "", 240);
+  s.normalHigh = doc["normals"]["high"] | -999;
+  s.normalLow = doc["normals"]["low"] | -999;
   return s.date.length() == 10;
 }
 

@@ -26,7 +26,10 @@ The box at the bottom shows two lines from [summary.json](summary.json), with a 
 - `.github/workflows/summary.yml` runs [scripts/make_summary.py](scripts/make_summary.py) at 2 AM (weather + news), 2 PM and 8 PM (news only) Eastern, an hour later in summer, and commits `summary.json`.
 - After noon the box shows three news stories, a different one each hourly refresh (back to the first whenever a new summary arrives).
 - The right-hand box shows the next rain or snow that touches 5 AM-8 PM in the next 7 days, from when it starts to when it stops (dry gaps up to 3 hours count as the same storm), with its length, amount and chance from Open-Meteo, plus a short AI description from `summary.json` when it's about the same storm. An hour counts as wet if measurable precipitation has at least a 30% chance, or the chance is 70%+. The same rules are in the sketch and the script; keep them alike.
-- The weather card's right column follows the time of day: before noon, the rest of today every 2 hours; after noon, tomorrow at 7 AM, 2 PM and 5 PM plus 2:30 PM for your run.
+- The weather card shows the real temperature big, with "Feels like" under it. After 4:30 PM its bottom line is tonight's low instead of today's high/low.
+- Its right column follows the time of day: before noon, the rest of today every 2 hours; after noon, tomorrow at 7 AM, 2 PM and 5 PM plus your run (2:30 PM on school days, 9 AM when tomorrow is a weekend day; set in `grad_display.ino`).
+- **Alert banner:** when something notable is coming, the bottom strip turns black with a warning instead of the news or summary. The board checks every refresh, using the live forecast: a real storm within 12 hours (0.5 in of rain, 1 in of snow, thunder, ice or 40 mph gusts), 1 in of rain in 24 hours, gusts of 40 mph, feels-like of 10F or less or 95F or more, a high 12 degrees from normal for the date, tomorrow 15 degrees warmer or colder, 2 in of snow overnight before a school day ("possible snow day"), or rain falling right now. Thresholds are the `ALERT_*` numbers in `grad_display.ino`.
+- The normal high and low for the date (10-year average from Open-Meteo's history) are worked out by the summary script and saved in `summary.json` as `normals`.
 - It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, with thinking on) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
 - Run it now from the Actions tab: Daily summary > Run workflow.
@@ -52,7 +55,7 @@ Board options are in `firmware/grad_display/sketch.yaml`. Built with ESP32 core 
 
 ## Look and fonts
 
-- `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain). It copies the layout numbers in `grad_display.ino`: change both together.
+- `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain, `--alert "text"` for the banner). It copies the layout numbers in `grad_display.ino`: change both together.
 - AI text never gets cut off: `scripts/gfxfont.py` measures it with the display's own fonts before it's saved, and asks for a shorter version if it won't fit. The board then uses the bigger font when the text fits, else the smaller one.
 - The text uses Inter (SIL Open Font License, [fonts/OFL.txt](fonts/OFL.txt)), converted to display fonts in `firmware/grad_display/fonts.h` by `python scripts/make_fonts.py path/to/Inter.ttf`. Both scripts need Pillow.
 
