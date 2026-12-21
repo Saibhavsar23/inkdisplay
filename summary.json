@@ -1,17 +1,17 @@
 {
   "version": 1,
   "date": "2026-12-20",
-  "generated": "2026-12-20T17:20-05:00",
-  "morning": "Overcast, 24-42F, dry. Run 2:30-4:30: clear, 42F to 39F, feels near 32F; wear layers, gloves, hat.",
+  "generated": "2026-12-20T21:17-05:00",
+  "morning": "Overcast, high 42F. Clear and dry for your 2:30-4:30 PM run, feels like 32-34F: wear windproof layers,...",
   "news": [
-    "Snow, wind and storms may snarl travel in the eastern US from Tuesday; expect holiday flight and road delays.",
-    "Congress sent Trump a college sports overhaul setting national pay and transfer rules; defense bill stalled.",
-    "Some parents leave Trump Accounts and their $1,000 gift unclaimed over privacy worries; check if eligible."
+    "Congress approved a sweeping overhaul of college sports, sending it to Trump, reshaping athlete pay and...",
+    "Senate ended the 119th Congress without passing the annual defense bill, leaving military policy unsettled.",
+    "Some parents are leaving Trump Accounts' $1,000 federal gift unclaimed over privacy and political concerns."
   ],
-  "afternoon": "Snow, wind and storms may snarl travel in the eastern US from Tuesday; expect holiday flight and road delays.",
+  "afternoon": "Congress approved a sweeping overhaul of college sports, sending it to Trump, reshaping athlete pay and...",
   "storm": {
     "start": "2026-12-23T19:00",
-    "end": "2026-12-25T04:00",
-    "text": "Drizzle Wed night, heavy rain Thu 3a-1p, peak late AM, gusts to 63. Mild, then snow Fri AM"
+    "end": "2026-12-25T05:00",
+    "text": "Rain starts before dawn Dec 24, peaks late morning with gusts to 65 mph, then eases to..."
   }
 }
