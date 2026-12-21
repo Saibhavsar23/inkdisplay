@@ -11,7 +11,7 @@ Edit `config.json` on the `main` branch. It applies at the next wake (GitHub cac
 |---|---|
 | `version` | Must be `1`, or the whole file is ignored |
 | `graduation.date` | `YYYY-MM-DD` |
-| `graduation.label` | The countdown card's title (up to 40 characters) |
+| `graduation.label` | Shown in the countdown pill on the date line: "173 days to graduation" (up to 40 characters; it shortens to "173 days to go" when space is tight) |
 | `location.latitude` / `longitude` | Both required to change location |
 | `location.timezone_posix` | POSIX timezone string, not a name like `America/New_York`. A typo here gives wrong dates |
 | `refresh_minutes` | 15 to 1440 |
@@ -53,6 +53,7 @@ Board options are in `firmware/grad_display/sketch.yaml`. Built with ESP32 core 
 ## Look and fonts
 
 - `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain). It copies the layout numbers in `grad_display.ino`: change both together.
+- AI text never gets cut off: `scripts/gfxfont.py` measures it with the display's own fonts before it's saved, and asks for a shorter version if it won't fit. The board then uses the bigger font when the text fits, else the smaller one.
 - The text uses Inter (SIL Open Font License, [fonts/OFL.txt](fonts/OFL.txt)), converted to display fonts in `firmware/grad_display/fonts.h` by `python scripts/make_fonts.py path/to/Inter.ttf`. Both scripts need Pillow.
 
 ## Hardware notes

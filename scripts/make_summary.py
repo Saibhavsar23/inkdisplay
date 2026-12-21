@@ -18,9 +18,13 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gfxfont  # noqa: E402  (measures text with the display's fonts)
+
 ROOT = Path(__file__).resolve().parent.parent
-MAX_CHARS = 110  # two lines in the bottom box
-STORM_CHARS = 66  # three short lines in the rain/snow box
+# Lengths to aim for. Whether text really fits is checked with the display's fonts (gfxfont.py).
+MAX_CHARS = 110  # the bottom box: two lines
+STORM_CHARS = 140  # the rain/snow card: four lines
 NEWS_COUNT = 3
 RUN_HOURS = (14, 15, 16)  # forecast hours that cover a 2:30-4:30 PM run
 FEEDS = [
@@ -276,26 +280,31 @@ def words(limit):
     return limit // 7
 
 
-def fit(client, text, limit):
-    """Ask for shorter rewrites (up to 3) until it fits; keep the shortest. Cut only as a last resort."""
+def fit(client, text, box, limit):
+    """Make sure the text fits its box on the screen, measured with the display's own fonts.
+    Asks for shorter rewrites (up to 3), keeping the shortest; drops words only as a last resort."""
     best = text
     for _ in range(3):
-        if len(best) <= limit:
+        if gfxfont.fits_box(best, box):
             return best
+        target = min(limit, len(best) * 4 // 5)
         _, raw = call(client, [{"role": "user", "content": (
-            f"Shorten this to at most {limit} characters, about {words(limit)} words. It is {len(best)} now. "
-            "Keep it a complete sentence: drop details rather than stopping mid-thought. "
+            f"This is too long for its space on the screen. Shorten it to at most {target} characters, "
+            f"about {words(target)} words. Keep it complete: drop details rather than stopping mid-thought. "
             "Plain ASCII, reply with only the new text.\n\n" + best)}])
         new = to_ascii(raw)
         if new and len(new) < len(best):
             best = new
-    return shorten(best, limit)
+    while not gfxfont.fits_box(best, box) and " " in best:  # last resort
+        best = best.rsplit(" ", 1)[0].rstrip(",;:") + "..."
+        best = best.replace("......", "...")
+    return best
 
 
-def ask(client, prompt, limit):
-    """One piece of text, at most `limit` characters."""
+def ask(client, prompt, box, limit):
+    """One piece of text that fits `box`; `limit` is the length to aim for if it needs shortening."""
     _, raw = call(client, [{"role": "user", "content": prompt}])
-    return fit(client, to_ascii(raw), limit)
+    return fit(client, to_ascii(raw), box, limit)
 
 
 def ask_stories(client, prompt):
@@ -307,7 +316,7 @@ def ask_stories(client, prompt):
         stories = [s for s in stories if s]
         if len(stories) >= NEWS_COUNT:
             break
-    return [fit(client, s, MAX_CHARS) for s in stories[:NEWS_COUNT]]
+    return [fit(client, s, gfxfont.BOTTOM, MAX_CHARS) for s in stories[:NEWS_COUNT]]
 
 
 def main():
@@ -339,14 +348,14 @@ def main():
         # local time at the display's location; the board shows it as "AI summary 5:07 PM"
         "generated": datetime.now(timezone(timedelta(seconds=data["utc_offset_seconds"])))
                      .isoformat(timespec="minutes"),
-        "morning": ask(client, prompts["morning"], MAX_CHARS) if not news_only else old.get("morning", ""),
+        "morning": ask(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS) if not news_only else old.get("morning", ""),
         "news": news,
         "afternoon": news[0] if news else "",  # for firmware v2 and older
         "storm": None,
     }
     if event:
         summary["storm"] = {"start": event["start"], "end": event["end"],
-                            "text": ask(client, prompts["storm"], STORM_CHARS)}
+                            "text": ask(client, prompts["storm"], gfxfont.STORM, STORM_CHARS)}
     path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 

@@ -269,19 +269,33 @@ def draw_mini_icon(code, day, cx, cy):
 
 # ---- cards (positions as in grad_display.ino) ----
 CARD_Y, CARD_H, CARD_R = 46, 158, 10
-DATE_Y, STAMP_Y = 34, 31
+DATE_Y, STAMP_Y, STAMP1_Y, STAMP2_Y = 34, 31, 19, 39
+CPILL_Y, CPILL_H, CPILL_TEXT_Y = 9, 30, 31
 SPLIT, ICON_X, ICON_Y, TEMP_Y, DESC_Y, HL_Y = 222, 59, 108, 130, 166, 192
 ROW_Y, ROW_STEP, RUN_LABEL_Y, RUN_Y = 94, 24, 168, 193
-GRAD_NUM_Y, GRAD_TEXT_Y = 138, 174
-BAND_H, HEAD_Y, UNTIL_Y, FACTS_Y, AI_GAP, LINE = 32, 69, 104, 127, 22, 19
+BAND_H, HEAD_Y, FACTS_Y = 32, 69, 102
+AI_BIG_Y, LINE_BIG, AI_SMALL_Y, LINE_SMALL = 127, 23, 125, 18
 PILL_Y, PILL_H, PILL_TEXT_Y, TEXT1_Y, TEXT2_Y = 213, 26, 232, 234, 262
-WEA_X, WEA_W, GRAD_X, GRAD_W, RAIN_X, RAIN_W, PAD = 20, 334, 364, 158, 532, 240, 14
+WEA_X, WEA_W, RAIN_X, RAIN_W, PAD = 20, 334, 364, 408, 14
 LABEL_Y = CARD_Y + 22
 
 
 def draw_card(x, w):
     S.round_rect(x, CARD_Y, w, CARD_H, CARD_R, BLACK)
     S.round_rect(x + 1, CARD_Y + 1, w - 2, CARD_H - 2, CARD_R - 1, BLACK)
+
+
+def wrap_fitted(text, max_w, big, n_big, small, n_small):
+    S.set_font(big)
+    lines, ok = wrap_lines_ok(text, max_w, n_big)
+    if ok: return big, lines
+    S.set_font(small)
+    return small, wrap_lines_ok(text, max_w, n_small)[0]
+
+
+def wrap_lines_ok(text, max_w, n):
+    lines = wrap_lines(text, max_w, n)
+    return lines, not any(l.endswith("...") for l in lines)
 
 
 def weather_card(w):
@@ -317,17 +331,25 @@ def weather_card(w):
     draw_left(run, col_l, RUN_Y, col_r - col_l, "InterBodyBold" if S.width(run) <= col_r - col_l else "InterSmallBold")
 
 
-def countdown_card(now, cfg):
-    draw_card(GRAD_X, GRAD_W)
-    label = cfg["graduation"]["label"]
-    draw_left(label[:1].upper() + label[1:], GRAD_X + PAD, LABEL_Y, GRAD_W - 2 * PAD, "InterSmallBold")
-    cx, max_w = GRAD_X + GRAD_W // 2, GRAD_W - 2 * PAD
-    grad = datetime.fromisoformat(cfg["graduation"]["date"])
-    d = (grad.date() - now.date()).days
-    S.set_font("InterHero")
-    if S.width(str(d)) > max_w: S.set_font("InterTitle")
-    draw_centered(str(d), cx, GRAD_NUM_Y)
-    S.set_font("InterBody"); draw_centered("day to go" if d == 1 else "days to go", cx, GRAD_TEXT_Y)
+def countdown_pill(d, label, left, right):
+    title = label[:1].upper() + label[1:]
+    if d > 0:
+        days = f"{d} {'day' if d == 1 else 'days'}"
+        options = [f"{days} to {label}", f"{days} to go", days]
+    elif d == 0:
+        options = [f"{title} day!", "Today!"]
+    elif label == "graduation":
+        options = ["Congrats, graduate!", "Congrats!"]
+    else:
+        options = [f"{title} has passed", "Passed"]
+    S.set_font("InterBodyBold")
+    for o in options:
+        pw = S.width(o) + 22
+        if pw > right - left: continue
+        px = (left + right - pw) // 2
+        S.fill_round_rect(px, CPILL_Y, pw, CPILL_H, CPILL_H // 2, BLACK)
+        S.set_color(WHITE); draw_centered(o, px + pw // 2, CPILL_TEXT_Y); S.set_color(BLACK)
+        return
 
 
 def rain_card(w, ai_text):
@@ -337,36 +359,27 @@ def rain_card(w, ai_text):
         draw_card(RAIN_X, RAIN_W)
         draw_left("Next rain", x, LABEL_Y, max_w, "InterSmallBold")
         S.set_font("InterBodyBold"); draw_sun(cx, 112, 12); draw_centered("Dry all week", cx, 164)
-        S.set_font("InterSmall"); draw_centered("No rain or snow in 7 days", cx, 188)
+        S.set_font("InterSmall"); draw_centered("No rain or snow in the next 7 days", cx, 188)
         return
     S.fill_round_rect(RAIN_X, CARD_Y, RAIN_W, CARD_H, CARD_R, BLACK)
     S.fill_round_rect(RAIN_X + 2, CARD_Y + BAND_H, RAIN_W - 4, CARD_H - BAND_H - 2, CARD_R - 2, WHITE)
     now = s["start_day"] == 0 and s["start_hour"] <= w["hour"]
-    when = "now" if now else (f"today {fmt_hour(s['start_hour'])}" if s["start_day"] == 0
-                              else f"{day_label(w, s['start_day'], True)} {fmt_hour(s['start_hour'])}")
-    S.set_color(WHITE)
-    head = f"{s['type']}, {when}"
-    S.set_font("InterBodyBold")
+    frm = "now" if now else (f"today {fmt_hour(s['start_hour'])}" if s["start_day"] == 0
+                             else f"{day_label(w, s['start_day'], True)} {fmt_hour(s['start_hour'])}")
+    to = fmt_hour(s["end_hour"])
+    if s["end_day"] != s["start_day"]: to = f"{day_label(w, s['end_day'], True)} {to}"
+    head = f"{s['type']}: {frm} - {to}"
+    S.set_color(WHITE); S.set_font("InterBodyBold")
     draw_left(head, x, HEAD_Y, max_w, "InterBodyBold" if S.width(head) <= max_w else "InterSmallBold")
     S.set_color(BLACK)
-    until = fmt_hour(s["end_hour"])
-    if s["end_day"] != s["start_day"]: until = f"{day_label(w, s['end_day'], True)} {until}"
-    draw_left(f"Until {until}", x, UNTIL_Y, max_w, "InterBodyBold")
     length = (s["end_day"] * 24 + s["end_hour"]) - (s["start_day"] * 24 + s["start_hour"])
-    hours = f"{length} {'hr' if length == 1 else 'hrs'}"
-    facts = f"{hours}, {s['amount'] or 'light amounts'}, {s['chance']}%"
-    y = FACTS_Y
-    S.set_font("InterSmall")
-    if S.width(facts) <= max_w:
-        draw_left(facts, x, y, max_w, "InterSmall")
-    else:
-        draw_left(f"{hours}, {s['chance']}% chance", x, y, max_w, "InterSmall"); y += LINE
-        draw_left(s["amount"], x, y, max_w, "InterSmall")
-    LAST = CARD_Y + CARD_H - 9
-    n = min(4, (LAST - (y + AI_GAP)) // LINE + 1)
-    S.set_font("InterSmall")
-    for k, line in enumerate(wrap_lines(ai_text, max_w, n) if ai_text else [""] * n):
-        draw_left(line, x, y + AI_GAP + k * LINE, max_w, "InterSmall")
+    facts = f"{length} {'hour' if length == 1 else 'hours'}, {s['amount'] or 'light amounts'}, {s['chance']}% chance"
+    S.set_font("InterBodyBold")
+    draw_left(facts, x, FACTS_Y, max_w, "InterBodyBold" if S.width(facts) <= max_w else "InterSmallBold")
+    font, lines = wrap_fitted(ai_text, max_w, "InterBody", 4, "InterSmall", 5)
+    big = font == "InterBody"
+    for k, line in enumerate(lines):
+        draw_left(line, x, (AI_BIG_Y if big else AI_SMALL_Y) + k * (LINE_BIG if big else LINE_SMALL), max_w, font)
 
 
 def weather_from_forecast(cfg, hour_override):
@@ -420,14 +433,19 @@ def main():
     if "--dry" in args: w["storm"] = None
     S = Screen()
 
-    draw_left(f"{now:%A, %B} {now.day}", 20, DATE_Y, 470, "InterTitle")
+    date = f"{now:%A, %B} {now.day}"
+    draw_left(date, 20, DATE_Y, 470, "InterTitle")
+    date_right = 20 + S.width(date)
     gen = datetime.fromisoformat(summary["generated"])
     ai = fmt_clock(gen.hour, gen.minute) if gen.date() == now.date() else f"{DAYS[(gen.weekday() + 1) % 7]} {fmt_clock(gen.hour, gen.minute)}"
+    updated, ai = f"Updated {fmt_clock(now.hour, now.minute)}", f"AI summary {ai}"
     S.set_font("InterSmall")
-    draw_right(f"Updated {fmt_clock(now.hour, now.minute)}   |   AI summary {ai}", 772, STAMP_Y)
+    stamp_w = max(S.width(updated), S.width(ai))
+    draw_right(updated, 772, STAMP1_Y); draw_right(ai, 772, STAMP2_Y)
+    grad = datetime.fromisoformat(cfg["graduation"]["date"])
+    countdown_pill((grad.date() - now.date()).days, cfg["graduation"]["label"], date_right + 12, 772 - stamp_w - 12)
 
     weather_card(w)
-    countdown_card(now, cfg)
     rain_card(w, (summary.get("storm") or {}).get("text", ""))
 
     if now.hour < 12: label, text = "Today", summary["morning"]
@@ -437,10 +455,9 @@ def main():
     S.fill_round_rect(20, PILL_Y, pw, PILL_H, PILL_H // 2, BLACK)
     S.set_color(WHITE); draw_centered(label, 20 + pw // 2, PILL_TEXT_Y); S.set_color(BLACK)
     tx = 20 + pw + 12
-    S.set_font("InterBody")
-    lines = wrap_lines(text, 772 - tx, 2)
-    draw_left(lines[0], tx, TEXT1_Y, 772 - tx, "InterBody")
-    draw_left(lines[1], tx, TEXT2_Y, 772 - tx, "InterBody")
+    font, lines = wrap_fitted(text, 772 - tx, "InterBody", 2, "InterSmall", 2)
+    draw_left(lines[0], tx, TEXT1_Y, 772 - tx, font)
+    draw_left(lines[1], tx, TEXT2_Y, 772 - tx, font)
 
     S.img.convert("1", dither=Image.NONE).save(out)
     print("Saved", out)

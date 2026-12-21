@@ -303,8 +303,9 @@ void drawFitted(String s, int cx, int y, int maxW, const GFXfont *big, const GFX
   drawCentered(s, cx, y);
 }
 
-// Word-wrap text onto up to n lines of the current font; "..." if it doesn't all fit
-void wrapLines(const String &text, int maxW, String lines[], int n) {
+// Word-wrap text onto up to n lines of the current font; "..." if it doesn't all fit.
+// Returns false if it had to cut. (scripts/gfxfont.py wrap() does the same: keep them alike.)
+bool wrapLines(const String &text, int maxW, String lines[], int n) {
   for (int k = 0; k < n; k++) lines[k] = "";
   int line = 0;
   int i = 0;
@@ -325,8 +326,20 @@ void wrapLines(const String &text, int maxW, String lines[], int n) {
     while (cur.length() && textWidth(cur + "...") > maxW) cur.remove(cur.length() - 1);
     cur.trim();
     cur += "...";
-    return;
+    return false;
   }
+  return true;
+}
+
+// Wrap text in the biggest font that fits: big font on up to nBig lines, else small on nSmall.
+// Returns the font used; lines[] gets the text (cut with "..." only if even the small font fails).
+const GFXfont* wrapFitted(const String &text, int maxW, String lines[],
+                          const GFXfont *big, int nBig, const GFXfont *small, int nSmall) {
+  display.setFont(big);
+  if (wrapLines(text, maxW, lines, nBig)) return big;
+  display.setFont(small);
+  wrapLines(text, maxW, lines, nSmall);
+  return small;
 }
 
 // 17, 5 -> "5:05 PM"
@@ -439,18 +452,18 @@ String stormTextFor(const Weather &w, const Summary &summary) {
 #define DEG      "`"  // drawn as a degree sign in the text fonts
 #define HERO_DEG "/"  // and in the big-number font
 
-// Card positions: three cards between the date and the bottom text
+// Card positions: two cards between the date line and the bottom text
 const int CARD_Y = 46, CARD_H = 158, CARD_R = 10;
 // Baselines and positions. scripts/preview.py has the same numbers: change both.
-const int DATE_Y = 34, STAMP_Y = 31;
+const int DATE_Y = 34, STAMP_Y = 31, STAMP1_Y = 19, STAMP2_Y = 39;
+const int CPILL_Y = 9, CPILL_H = 30, CPILL_TEXT_Y = 31;  // the countdown pill on the date line
 const int SPLIT = 222, ICON_X = 59, ICON_Y = 108, TEMP_Y = 130, DESC_Y = 166, HL_Y = 192;
 const int ROW_Y = 94, ROW_STEP = 24, RUN_LABEL_Y = 168, RUN_Y = 193;
-const int GRAD_NUM_Y = 138, GRAD_TEXT_Y = 174;
-const int BAND_H = 32, HEAD_Y = 69, UNTIL_Y = 104, FACTS_Y = 127, AI_GAP = 22, LINE = 19;
+const int BAND_H = 32, HEAD_Y = 69, FACTS_Y = 102;
+const int AI_BIG_Y = 127, LINE_BIG = 23, AI_SMALL_Y = 125, LINE_SMALL = 18;  // 4 big or 5 small lines
 const int PILL_Y = 213, PILL_H = 26, PILL_TEXT_Y = 232, TEXT1_Y = 234, TEXT2_Y = 262;
 const int WEA_X = 20, WEA_W = 334;   // weather
-const int GRAD_X = 364, GRAD_W = 158;  // countdown
-const int RAIN_X = 532, RAIN_W = 240;  // rain/snow
+const int RAIN_X = 364, RAIN_W = 408;  // rain/snow (scripts/gfxfont.py STORM uses its inner width)
 const int PAD = 14;                  // space inside a card
 const int LABEL_Y = CARD_Y + 22;     // baseline of the small label at a card's top
 
@@ -657,33 +670,44 @@ void drawWeatherCard(const Weather &w) {
   drawLeft(run, COL_L, RUN_Y, COL_R - COL_L, textWidth(run) <= COL_R - COL_L ? BODY_B : SMALL_B);
 }
 
-void drawCountdownCard(bool haveTime, struct tm now) {
-  drawCard(GRAD_X, GRAD_W);
-  String title = config.label;
+// Countdown: a black pill on the date line, between the date and the update times.
+// Tries the longest wording first and uses the first that fits the space.
+void drawCountdownPill(long d, int left, int right) {
+  String label = config.label;
+  String title = label;
   title.setCharAt(0, toupper(title.charAt(0)));
-  drawLeft(title, GRAD_X + PAD, LABEL_Y, GRAD_W - 2 * PAD, SMALL_B);
-  if (!haveTime) return;
-  const int cx = GRAD_X + GRAD_W / 2, maxW = GRAD_W - 2 * PAD;
-  long d = daysUntilGrad(now);
+  String options[3];
   if (d > 0) {
-    display.setFont(HERO);
-    if (textWidth(String(d)) > maxW) display.setFont(TITLE);
-    drawCentered(String(d), cx, GRAD_NUM_Y);
-    display.setFont(BODY);
-    drawCentered(d == 1 ? "day to go" : "days to go", cx, GRAD_TEXT_Y);
+    String days = String(d) + (d == 1 ? " day" : " days");
+    options[0] = days + " to " + label;
+    options[1] = days + " to go";
+    options[2] = days;
   } else if (d == 0) {
-    drawFitted("It's today!", cx, 130, maxW, TITLE, BODY_B);
-  } else if (config.label == "graduation") {
-    drawFitted("Congrats,", cx, 116, maxW, TITLE, BODY_B);
-    drawFitted("graduate!", cx, 148, maxW, TITLE, BODY_B);
+    options[0] = title + " day!";
+    options[1] = "Today!";
+  } else if (label == "graduation") {
+    options[0] = "Congrats, graduate!";
+    options[1] = "Congrats!";
   } else {
-    drawFitted("It has", cx, 116, maxW, TITLE, BODY_B);
-    drawFitted("passed", cx, 148, maxW, TITLE, BODY_B);
+    options[0] = title + " has passed";
+    options[1] = "Passed";
+  }
+  display.setFont(BODY_B);
+  for (int i = 0; i < 3; i++) {
+    if (!options[i].length()) continue;
+    int pw = textWidth(options[i]) + 22;
+    if (pw > right - left) continue;
+    int px = (left + right - pw) / 2;
+    display.fillRoundRect(px, CPILL_Y, pw, CPILL_H, CPILL_H / 2, GxEPD_BLACK);
+    display.setTextColor(GxEPD_WHITE);
+    drawCentered(options[i], px + pw / 2, CPILL_TEXT_Y);
+    display.setTextColor(GxEPD_BLACK);
+    return;
   }
 }
 
 // Right card: the next rain or snow that touches 5 AM-8 PM, from start to finish.
-// Black with a white panel while a storm is coming; plain when dry.
+// Black header with the whole time span; white panel with the numbers and the AI description.
 void drawRainCard(const Weather &w, const String &aiText) {
   const int x = RAIN_X + PAD, maxW = RAIN_W - 2 * PAD, cx = RAIN_X + RAIN_W / 2;
   const Storm &s = w.storm;
@@ -695,54 +719,46 @@ void drawRainCard(const Weather &w, const String &aiText) {
     drawSun(cx, 112, 12);
     drawCentered("Dry all week", cx, 164);
     display.setFont(SMALL);
-    drawCentered("No rain or snow in 7 days", cx, 188);
+    drawCentered("No rain or snow in the next 7 days", cx, 188);
     return;
   }
 
   display.fillRoundRect(RAIN_X, CARD_Y, RAIN_W, CARD_H, CARD_R, GxEPD_BLACK);
   display.fillRoundRect(RAIN_X + 2, CARD_Y + BAND_H, RAIN_W - 4, CARD_H - BAND_H - 2, CARD_R - 2, GxEPD_WHITE);
 
-  // White on black: what and when it starts
+  // White on black: "Rain: Wed 7 PM - Fri 5 AM"
   bool now = s.startDay == 0 && s.startHour <= w.hour;
-  String when = now ? String("now") : dayLabel(w, s.startDay, true) + " " + fmtHour(s.startHour);
-  if (!now && s.startDay == 0) when = String("today ") + fmtHour(s.startHour);  // "Rain, today 3 PM"
+  String from = now ? String("now") : dayLabel(w, s.startDay, true) + " " + fmtHour(s.startHour);
+  if (!now && s.startDay == 0) from = String("today ") + fmtHour(s.startHour);
+  String to = fmtHour(s.endHour);
+  if (s.endDay != s.startDay) to = dayLabel(w, s.endDay, true) + " " + to;
+  String head = String(precipType(s)) + ": " + from + " - " + to;
   display.setTextColor(GxEPD_WHITE);
-  String head = String(precipType(s)) + ", " + when;
   display.setFont(BODY_B);
   drawLeft(head, x, HEAD_Y, maxW, textWidth(head) <= maxW ? BODY_B : SMALL_B);
   display.setTextColor(GxEPD_BLACK);
 
-  // Black on white: when it ends, the numbers, then the AI description
-  String until = fmtHour(s.endHour);
-  if (s.endDay != s.startDay) until = dayLabel(w, s.endDay, true) + " " + until;
-  drawLeft("Until " + until, x, UNTIL_Y, maxW, BODY_B);
-
+  // Black on white: how long, how much, chance
   int length = (s.endDay * 24 + s.endHour) - (s.startDay * 24 + s.startHour);
-  String hours = String(length) + (length == 1 ? " hr" : " hrs");
   String amount = precipAmount(s);
-  String facts = hours + ", " + (amount.length() ? amount : String("light amounts")) + ", ";
-  facts += String(s.chance) + "%";
-  int y = FACTS_Y;
-  display.setFont(SMALL);
-  if (textWidth(facts) <= maxW) {
-    drawLeft(facts, x, y, maxW, SMALL);
-  } else {  // rain + snow: two lines
-    drawLeft(hours + ", " + s.chance + "% chance", x, y, maxW, SMALL);
-    y += LINE;
-    drawLeft(amount, x, y, maxW, SMALL);
-  }
+  String facts = String(length) + (length == 1 ? " hour, " : " hours, ") +
+                 (amount.length() ? amount : String("light amounts")) + ", " + s.chance + "% chance";
+  display.setFont(BODY_B);
+  drawLeft(facts, x, FACTS_Y, maxW, textWidth(facts) <= maxW ? BODY_B : SMALL_B);
 
-  const int LAST = CARD_Y + CARD_H - 9;
-  String lines[4];
-  int n = min(4, (LAST - (y + AI_GAP)) / LINE + 1);
-  display.setFont(SMALL);
-  if (aiText.length()) {
-    wrapLines(aiText, maxW, lines, n);
-  } else {
-    if (s.peak >= 0.02) lines[0] = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour);
-    if (s.gust >= 25) lines[1] = "Gusts to " + String(s.gust) + " mph";
+  // The AI description, in the biggest font that fits (or plain facts if there's none)
+  String text = aiText;
+  if (!text.length()) {
+    if (s.peak >= 0.02) text = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour) + ".";
+    if (s.gust >= 25) text += " Gusts to " + String(s.gust) + " mph.";
+    text.trim();
   }
-  for (int k = 0; k < n; k++) drawLeft(lines[k], x, y + AI_GAP + k * LINE, maxW, SMALL);
+  String lines[5];
+  const GFXfont *font = wrapFitted(text, maxW, lines, BODY, 4, SMALL, 5);
+  bool big = font == BODY;
+  for (int k = 0; k < (big ? 4 : 5); k++) {
+    drawLeft(lines[k], x, (big ? AI_BIG_Y : AI_SMALL_Y) + k * (big ? LINE_BIG : LINE_SMALL), maxW, font);
+  }
 }
 
 void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxLabel,
@@ -756,7 +772,7 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     display.setTextColor(GxEPD_BLACK);
     display.setTextSize(1);
 
-    // Date on the left; on the right when the screen and the AI summary were last updated
+    // Top line: the date, the countdown pill, and when the screen and AI summary were updated
     String date = "Date unavailable";
     if (haveTime) {
       char md[32];
@@ -764,16 +780,24 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
       date = String(md) + " " + now.tm_mday;
     }
     drawLeft(date, 20, DATE_Y, 470, TITLE);
-    String stamp = haveTime ? "Updated " + fmtClock(now.tm_hour, now.tm_min) : String("");
-    if (aiTime.length()) stamp += String(stamp.length() ? "   |   " : "") + "AI summary " + aiTime;
+    int dateRight = 20 + textWidth(date);
+
+    String updated = haveTime ? "Updated " + fmtClock(now.tm_hour, now.tm_min) : String("");
+    String ai = aiTime.length() ? "AI summary " + aiTime : String("");
     display.setFont(SMALL);
-    drawRight(stamp, 772, STAMP_Y);
+    int stampW = max(textWidth(updated), textWidth(ai));
+    if (updated.length() && ai.length()) {
+      drawRight(updated, 772, STAMP1_Y);
+      drawRight(ai, 772, STAMP2_Y);
+    } else {
+      drawRight(updated.length() ? updated : ai, 772, STAMP_Y);
+    }
+    if (haveTime) drawCountdownPill(daysUntilGrad(now), dateRight + 12, 772 - stampW - 12);
 
     drawWeatherCard(w);
-    drawCountdownCard(haveTime, now);
     drawRainCard(w, stormText);
 
-    // Bottom: a black label pill ("News 2/3", "Today"), then two lines of text
+    // Bottom: a black label pill ("News 2/3", "Today"), then two lines in the biggest font that fits
     int textX = 20;
     if (boxLabel.length()) {
       display.setFont(SMALL_B);
@@ -784,11 +808,10 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
       display.setTextColor(GxEPD_BLACK);
       textX = 20 + pw + 12;
     }
-    display.setFont(BODY);
     String lines[2];
-    wrapLines(boxText, 772 - textX, lines, 2);
-    drawLeft(lines[0], textX, TEXT1_Y, 772 - textX, BODY);
-    drawLeft(lines[1], textX, TEXT2_Y, 772 - textX, BODY);
+    const GFXfont *font = wrapFitted(boxText, 772 - textX, lines, BODY, 2, SMALL, 2);
+    drawLeft(lines[0], textX, TEXT1_Y, 772 - textX, font);
+    drawLeft(lines[1], textX, TEXT2_Y, 772 - textX, font);
   } while (display.nextPage());
 }
 
