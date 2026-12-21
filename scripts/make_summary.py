@@ -132,7 +132,7 @@ def storm_prompt(data, event):
         )
     return (
         f"Your reply is shown as-is in a small box on a black-and-white e-paper screen. "
-        f"Reply in at most {STORM_CHARS} characters. Plain ASCII only: no emoji, no markdown, "
+        f"Reply in at most {STORM_CHARS} characters (about {words(STORM_CHARS) - 1} words). Plain ASCII only: no emoji, no markdown, "
         "no quotation marks, no degree symbol.\n\n"
         f"It is now {data['current']['time']} local time in New Jersey. Hourly forecast for the next "
         f"rain/snow event (each value covers the hour before its time):\n" + "\n".join(rows) + "\n\n"
@@ -169,7 +169,8 @@ STYLE = (
 
 def weather_prompt(text):
     return (
-        f"{STYLE} Reply with one or two short sentences, at most {MAX_CHARS} characters in total.\n\n"
+        f"{STYLE} Reply with one or two short sentences, at most {MAX_CHARS} characters in total "
+        f"(about {words(MAX_CHARS) - 1} words).\n\n"
         f"Today's forecast:\n{text}\n\n"
         "Say what today's weather is like, then what it will be like for a run between "
         "2:30 and 4:30 PM, with a few words on what to wear for the run."
@@ -180,7 +181,8 @@ def news_prompt(news):
     return (
         f"{STYLE}\n\nToday's headlines:\n{news}\n\n"
         f"Pick the {NEWS_COUNT} most important separate stories for a reader in New Jersey, USA. "
-        f"Write each as one or two short sentences of at most {MAX_CHARS} characters, saying what "
+        f"Write each as one or two short sentences of at most {MAX_CHARS} characters (about "
+        f"{words(MAX_CHARS) - 1} words), saying what "
         f"happened and why it matters. Put each story on its own line: exactly {NEWS_COUNT} lines, "
         "no numbering, no blank lines."
     )
@@ -214,37 +216,43 @@ def call(client, messages):
     return response, "".join(b.text for b in response.content if b.type == "text")
 
 
+def words(limit):
+    """Rough word count that fits in `limit` characters. Models count words better than characters."""
+    return limit // 7
+
+
+def fit(client, text, limit):
+    """Ask for shorter rewrites (up to 3) until it fits; keep the shortest. Cut only as a last resort."""
+    best = text
+    for _ in range(3):
+        if len(best) <= limit:
+            return best
+        _, raw = call(client, [{"role": "user", "content": (
+            f"Shorten this to at most {limit} characters, about {words(limit)} words. It is {len(best)} now. "
+            "Keep it a complete sentence: drop details rather than stopping mid-thought. "
+            "Plain ASCII, reply with only the new text.\n\n" + best)}])
+        new = to_ascii(raw)
+        if new and len(new) < len(best):
+            best = new
+    return shorten(best, limit)
+
+
 def ask(client, prompt, limit):
-    """One piece of text, at most `limit` characters (one rewrite if too long)."""
-    messages = [{"role": "user", "content": prompt}]
-    for _ in range(2):
-        response, raw = call(client, messages)
-        text = to_ascii(raw)
-        if len(text) <= limit:
-            return text
-        messages += [
-            {"role": "assistant", "content": response.content},
-            {"role": "user", "content": f"That is {len(text)} characters. Rewrite it in at most {limit}."},
-        ]
-    return shorten(text, limit)
+    """One piece of text, at most `limit` characters."""
+    _, raw = call(client, [{"role": "user", "content": prompt}])
+    return fit(client, to_ascii(raw), limit)
 
 
 def ask_stories(client, prompt):
     """NEWS_COUNT stories, one per line, each at most MAX_CHARS."""
-    messages = [{"role": "user", "content": prompt}]
-    for _ in range(2):
-        response, raw = call(client, messages)
+    stories = []
+    for _ in range(2):  # a second try only if it didn't give NEWS_COUNT lines
+        _, raw = call(client, [{"role": "user", "content": prompt}])
         stories = [re.sub(r"^(?:[-*]|\d+[.)])\s+", "", to_ascii(line)) for line in raw.splitlines()]
         stories = [s for s in stories if s]
-        too_long = [s for s in stories if len(s) > MAX_CHARS]
-        if len(stories) == NEWS_COUNT and not too_long:
-            return stories
-        messages += [
-            {"role": "assistant", "content": response.content},
-            {"role": "user", "content": f"I need exactly {NEWS_COUNT} lines, each at most {MAX_CHARS} "
-                                        "characters. Rewrite them."},
-        ]
-    return [shorten(s, MAX_CHARS) for s in stories[:NEWS_COUNT]]
+        if len(stories) >= NEWS_COUNT:
+            break
+    return [fit(client, s, MAX_CHARS) for s in stories[:NEWS_COUNT]]
 
 
 def main():
