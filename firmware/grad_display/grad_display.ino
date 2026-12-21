@@ -70,7 +70,6 @@ struct Weather {
   bool ok = false;
   int temp = 0, hi = 0, lo = 0, code = 0;
   bool isDay = true;  // for a sun or moon icon
-  int at7 = NO_DATA, at14 = NO_DATA, at17 = NO_DATA;  // today's temperature at 7 AM, 2 PM, 5 PM
   int runTemp = NO_DATA, runCode = 0, runChance = 0;  // tomorrow at 2:30 PM
   Storm storm;
   int weekday = 0;                        // today, 0 = Sunday
@@ -192,9 +191,6 @@ void readHourly(JsonObject hourly, Weather &w) {
     h.gust = gust[i] | 0.0f;
 
     if (h.temp > -1000 && day == 0) {
-      if (h.hour == 7) w.at7 = lroundf(h.temp);
-      if (h.hour == 14) w.at14 = lroundf(h.temp);
-      if (h.hour == 17) w.at17 = lroundf(h.temp);
       hiT = max(hiT, h.temp);
       loT = min(loT, h.temp);
     }
@@ -444,12 +440,19 @@ String stormTextFor(const Weather &w, const Summary &summary) {
 #define HERO_DEG "/"  // and in the big-number font
 
 // Card positions: three cards between the date and the bottom text
-const int CARD_Y = 44, CARD_H = 156, CARD_R = 10;
+const int CARD_Y = 46, CARD_H = 158, CARD_R = 10;
+// Baselines and positions. scripts/preview.py has the same numbers: change both.
+const int DATE_Y = 34, STAMP_Y = 31;
+const int SPLIT = 222, ICON_X = 59, ICON_Y = 108, TEMP_Y = 130, DESC_Y = 166, HL_Y = 192;
+const int ROW_Y = 94, ROW_STEP = 24, RUN_LABEL_Y = 168, RUN_Y = 193;
+const int GRAD_NUM_Y = 138, GRAD_TEXT_Y = 174;
+const int BAND_H = 32, HEAD_Y = 69, UNTIL_Y = 104, FACTS_Y = 127, AI_GAP = 22, LINE = 19;
+const int PILL_Y = 213, PILL_H = 26, PILL_TEXT_Y = 232, TEXT1_Y = 234, TEXT2_Y = 262;
 const int WEA_X = 20, WEA_W = 334;   // weather
 const int GRAD_X = 364, GRAD_W = 158;  // countdown
 const int RAIN_X = 532, RAIN_W = 240;  // rain/snow
 const int PAD = 14;                  // space inside a card
-const int LABEL_Y = CARD_Y + 20;     // baseline of the small label at a card's top
+const int LABEL_Y = CARD_Y + 22;     // baseline of the small label at a card's top
 
 void drawCard(int x, int w) {
   display.drawRoundRect(x, CARD_Y, w, CARD_H, CARD_R, GxEPD_BLACK);
@@ -549,6 +552,58 @@ const char* shortSky(int c) {  // for "41° clear"
 
 String tempText(int t) { return t == NO_DATA ? String("--") : String(t) + DEG; }
 
+String shortHour(int h) {  // 14 -> "2p"
+  return String(h % 12 ? h % 12 : 12) + (h < 12 ? "a" : "p");
+}
+
+const Hour* findHour(int day, int hour) {
+  for (int i = 0; i < hourCount; i++) {
+    if (hours[i].day == day && hours[i].hour == hour) return &hours[i];
+  }
+  return nullptr;
+}
+
+// Small solid icons for the hour-by-hour column, about 20 px wide
+void miniCloud(int cx, int cy) {
+  display.fillCircle(cx - 5, cy + 1, 4, GxEPD_BLACK);
+  display.fillCircle(cx + 1, cy - 2, 6, GxEPD_BLACK);
+  display.fillCircle(cx + 6, cy + 1, 4, GxEPD_BLACK);
+  display.fillRect(cx - 5, cy + 1, 11, 5, GxEPD_BLACK);
+}
+
+void drawMiniIcon(int code, bool day, int cx, int cy) {
+  if (code <= 1) {
+    if (day) {
+      display.fillCircle(cx, cy, 4, GxEPD_BLACK);
+      for (int i = 0; i < 8; i++) {
+        float a = i * PI / 4;
+        display.drawLine(cx + cosf(a) * 6, cy + sinf(a) * 6, cx + cosf(a) * 9, cy + sinf(a) * 9, GxEPD_BLACK);
+      }
+    } else {
+      display.fillCircle(cx, cy, 7, GxEPD_BLACK);
+      display.fillCircle(cx + 3, cy - 3, 6, GxEPD_WHITE);
+    }
+  } else if (code == 2) {
+    if (day) display.fillCircle(cx - 4, cy - 4, 5, GxEPD_BLACK);
+    else { display.fillCircle(cx - 4, cy - 4, 5, GxEPD_BLACK); display.fillCircle(cx - 2, cy - 6, 4, GxEPD_WHITE); }
+    display.fillCircle(cx + 1, cy + 1, 7, GxEPD_WHITE);  // gap around the cloud
+    miniCloud(cx + 2, cy + 3);
+  } else if (code == 45 || code == 48) {
+    for (int i = 0; i < 3; i++) display.fillRect(cx - 8 + (i % 2) * 2, cy - 5 + i * 5, 14, 2, GxEPD_BLACK);
+  } else if (code < 51) {
+    miniCloud(cx, cy);
+  } else {
+    miniCloud(cx, cy - 3);
+    bool snow = (code >= 71 && code <= 77) || code == 85 || code == 86;
+    for (int i = -1; i <= 1; i++) {
+      int x = cx + i * 5;
+      if (code >= 95 && i == 0) display.fillTriangle(x + 1, cy + 4, x - 3, cy + 10, x + 2, cy + 10, GxEPD_BLACK);
+      else if (snow) display.fillCircle(x, cy + 8, 1, GxEPD_BLACK);
+      else { display.drawLine(x + 1, cy + 5, x - 1, cy + 10, GxEPD_BLACK); display.drawLine(x + 2, cy + 5, x, cy + 10, GxEPD_BLACK); }
+    }
+  }
+}
+
 void drawWeatherCard(const Weather &w) {
   drawCard(WEA_X, WEA_W);
   drawLeft("Now", WEA_X + PAD, LABEL_Y, 100, SMALL_B);
@@ -557,38 +612,49 @@ void drawWeatherCard(const Weather &w) {
     drawCentered("Weather unavailable", WEA_X + WEA_W / 2, CARD_Y + 86);
     return;
   }
-  const int SPLIT = 226;  // line between "now" (left) and the hour-by-hour column (right)
-  drawWeatherIcon(w.code, w.isDay, 59, 106);
+  drawWeatherIcon(w.code, w.isDay, ICON_X, ICON_Y);
 
   // Big temperature, right of the icon, kept left of the split line
   display.setFont(HERO);
   String t = String(w.temp) + HERO_DEG;
   int tx = min(98, SPLIT - 10 - textWidth(t));
   int16_t x1, y1; uint16_t tw, th;
-  display.getTextBounds(t, 0, 128, &x1, &y1, &tw, &th);
-  display.setCursor(tx - x1, 128);
+  display.getTextBounds(t, 0, TEMP_Y, &x1, &y1, &tw, &th);
+  display.setCursor(tx - x1, TEMP_Y);
   display.print(t);
 
-  drawLeft(describeCode(w.code), WEA_X + PAD, 160, SPLIT - 12 - WEA_X - PAD, BODY_B);
-  drawLeft("High " + String(w.hi) + DEG + "   Low " + String(w.lo) + DEG, WEA_X + PAD, 184,
-           SPLIT - 12 - WEA_X - PAD, BODY);
+  drawLeft(describeCode(w.code), WEA_X + PAD, DESC_Y, SPLIT - 12 - WEA_X - PAD, BODY_B);
+  String hl = "High " + String(w.hi) + DEG + "  Low " + String(w.lo) + DEG;
+  const int hlW = SPLIT - 12 - WEA_X - PAD;
+  display.setFont(BODY);
+  drawLeft(hl, WEA_X + PAD, HL_Y, hlW, textWidth(hl) <= hlW ? BODY : SMALL);
 
   display.drawFastVLine(SPLIT, CARD_Y + 30, CARD_H - 44, GxEPD_BLACK);
-  const int COL_L = SPLIT + 12, COL_R = WEA_X + WEA_W - PAD;
-  const char* names[3] = {"7a", "2p", "5p"};
-  const int temps[3] = {w.at7, w.at14, w.at17};
-  for (int i = 0; i < 3; i++) {
-    int y = 84 + i * 22;
-    drawLeft(names[i], COL_L, y, 40, SMALL);
+  const int COL_L = SPLIT + 12, COL_R = WEA_X + WEA_W - 12;
+
+  // Right column. Morning: the rest of today, every 2 hours. Afternoon: tomorrow and the run.
+  bool morning = w.hour < 12;
+  drawLeft(morning ? "Today" : "Tomorrow", COL_L, LABEL_Y, COL_R - COL_L, SMALL_B);
+  const int todayHours[] = {8, 10, 12, 14, 16, 18, 20}, tmrwHours[] = {7, 14, 17};
+  int row = 0;
+  for (int k = 0; k < (morning ? 7 : 3) && row < (morning ? 5 : 3); k++) {
+    int hour = morning ? todayHours[k] : tmrwHours[k];
+    if (morning && hour <= w.hour) continue;
+    const Hour *h = findHour(morning ? 0 : 1, hour);
+    int y = ROW_Y + row * ROW_STEP;
+    drawLeft(shortHour(hour), COL_L, y, 40, SMALL);
+    if (h) drawMiniIcon(h->code, hour >= 7 && hour <= 17, COL_L + 50, y - 6);
     display.setFont(BODY_B);
-    drawRight(tempText(temps[i]), COL_R, y);
+    drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
+    row++;
   }
-  drawLeft("Run tmrw 2:30", COL_L, 160, COL_R - COL_L, SMALL);
+  if (morning) return;  // the run line is for the afternoon
+  drawLeft("Run 2:30", COL_L, RUN_LABEL_Y, COL_R - COL_L, SMALL);
   bool snowy = (w.runCode >= 71 && w.runCode <= 77) || w.runCode == 85 || w.runCode == 86;
   String sky = w.runChance >= 30 ? String(snowy ? "snow " : "rain ") + w.runChance + "%" : String(shortSky(w.runCode));
   String run = tempText(w.runTemp) + " " + sky;
   display.setFont(BODY_B);
-  drawLeft(run, COL_L, 184, COL_R - COL_L, textWidth(run) <= COL_R - COL_L ? BODY_B : SMALL_B);
+  drawLeft(run, COL_L, RUN_Y, COL_R - COL_L, textWidth(run) <= COL_R - COL_L ? BODY_B : SMALL_B);
 }
 
 void drawCountdownCard(bool haveTime, struct tm now) {
@@ -602,13 +668,9 @@ void drawCountdownCard(bool haveTime, struct tm now) {
   if (d > 0) {
     display.setFont(HERO);
     if (textWidth(String(d)) > maxW) display.setFont(TITLE);
-    drawCentered(String(d), cx, 128);
+    drawCentered(String(d), cx, GRAD_NUM_Y);
     display.setFont(BODY);
-    drawCentered(d == 1 ? "day to go" : "days to go", cx, 155);
-    struct tm target = gradDate();
-    char month[16];
-    strftime(month, sizeof(month), "%B", &target);
-    drawFitted(String(month) + " " + config.gradDay + ", " + config.gradYear, cx, 180, maxW, SMALL, SMALL);
+    drawCentered(d == 1 ? "day to go" : "days to go", cx, GRAD_TEXT_Y);
   } else if (d == 0) {
     drawFitted("It's today!", cx, 130, maxW, TITLE, BODY_B);
   } else if (config.label == "graduation") {
@@ -630,15 +692,15 @@ void drawRainCard(const Weather &w, const String &aiText) {
     drawLeft("Next rain", x, LABEL_Y, maxW, SMALL_B);
     display.setFont(BODY_B);
     if (!w.ok) { drawCentered("No forecast", cx, 130); return; }
-    drawSun(cx, 110, 12);
-    drawCentered("Dry all week", cx, 160);
+    drawSun(cx, 112, 12);
+    drawCentered("Dry all week", cx, 164);
     display.setFont(SMALL);
-    drawCentered("No rain or snow in 7 days", cx, 182);
+    drawCentered("No rain or snow in 7 days", cx, 188);
     return;
   }
 
   display.fillRoundRect(RAIN_X, CARD_Y, RAIN_W, CARD_H, CARD_R, GxEPD_BLACK);
-  display.fillRoundRect(RAIN_X + 2, CARD_Y + 30, RAIN_W - 4, CARD_H - 32, CARD_R - 2, GxEPD_WHITE);
+  display.fillRoundRect(RAIN_X + 2, CARD_Y + BAND_H, RAIN_W - 4, CARD_H - BAND_H - 2, CARD_R - 2, GxEPD_WHITE);
 
   // White on black: what and when it starts
   bool now = s.startDay == 0 && s.startHour <= w.hour;
@@ -647,32 +709,32 @@ void drawRainCard(const Weather &w, const String &aiText) {
   display.setTextColor(GxEPD_WHITE);
   String head = String(precipType(s)) + ", " + when;
   display.setFont(BODY_B);
-  drawLeft(head, x, CARD_Y + 21, maxW, textWidth(head) <= maxW ? BODY_B : SMALL_B);
+  drawLeft(head, x, HEAD_Y, maxW, textWidth(head) <= maxW ? BODY_B : SMALL_B);
   display.setTextColor(GxEPD_BLACK);
 
   // Black on white: when it ends, the numbers, then the AI description
   String until = fmtHour(s.endHour);
   if (s.endDay != s.startDay) until = dayLabel(w, s.endDay, true) + " " + until;
-  drawLeft("Until " + until, x, 96, maxW, BODY_B);
+  drawLeft("Until " + until, x, UNTIL_Y, maxW, BODY_B);
 
   int length = (s.endDay * 24 + s.endHour) - (s.startDay * 24 + s.startHour);
   String hours = String(length) + (length == 1 ? " hr" : " hrs");
   String amount = precipAmount(s);
   String facts = hours + ", " + (amount.length() ? amount : String("light amounts")) + ", ";
   facts += String(s.chance) + "%";
-  int y = 116;
+  int y = FACTS_Y;
   display.setFont(SMALL);
   if (textWidth(facts) <= maxW) {
     drawLeft(facts, x, y, maxW, SMALL);
   } else {  // rain + snow: two lines
     drawLeft(hours + ", " + s.chance + "% chance", x, y, maxW, SMALL);
-    y += 17;
+    y += LINE;
     drawLeft(amount, x, y, maxW, SMALL);
   }
 
-  const int LINE = 17, LAST = CARD_Y + CARD_H - 10;
+  const int LAST = CARD_Y + CARD_H - 9;
   String lines[4];
-  int n = min(4, (LAST - (y + 22)) / LINE + 1);
+  int n = min(4, (LAST - (y + AI_GAP)) / LINE + 1);
   display.setFont(SMALL);
   if (aiText.length()) {
     wrapLines(aiText, maxW, lines, n);
@@ -680,7 +742,7 @@ void drawRainCard(const Weather &w, const String &aiText) {
     if (s.peak >= 0.02) lines[0] = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour);
     if (s.gust >= 25) lines[1] = "Gusts to " + String(s.gust) + " mph";
   }
-  for (int k = 0; k < n; k++) drawLeft(lines[k], x, y + 22 + k * LINE, maxW, SMALL);
+  for (int k = 0; k < n; k++) drawLeft(lines[k], x, y + AI_GAP + k * LINE, maxW, SMALL);
 }
 
 void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxLabel,
@@ -701,11 +763,11 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
       strftime(md, sizeof(md), "%A, %B", &now);  // e.g. "Saturday, December"
       date = String(md) + " " + now.tm_mday;
     }
-    drawLeft(date, 20, 32, 470, TITLE);
+    drawLeft(date, 20, DATE_Y, 470, TITLE);
     String stamp = haveTime ? "Updated " + fmtClock(now.tm_hour, now.tm_min) : String("");
     if (aiTime.length()) stamp += String(stamp.length() ? "   |   " : "") + "AI summary " + aiTime;
     display.setFont(SMALL);
-    drawRight(stamp, 772, 30);
+    drawRight(stamp, 772, STAMP_Y);
 
     drawWeatherCard(w);
     drawCountdownCard(haveTime, now);
@@ -716,17 +778,17 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     if (boxLabel.length()) {
       display.setFont(SMALL_B);
       int pw = textWidth(boxLabel) + 20;
-      display.fillRoundRect(20, 213, pw, 24, 12, GxEPD_BLACK);
+      display.fillRoundRect(20, PILL_Y, pw, PILL_H, PILL_H / 2, GxEPD_BLACK);
       display.setTextColor(GxEPD_WHITE);
-      drawCentered(boxLabel, 20 + pw / 2, 230);
+      drawCentered(boxLabel, 20 + pw / 2, PILL_TEXT_Y);
       display.setTextColor(GxEPD_BLACK);
       textX = 20 + pw + 12;
     }
     display.setFont(BODY);
     String lines[2];
     wrapLines(boxText, 772 - textX, lines, 2);
-    drawLeft(lines[0], textX, 231, 772 - textX, BODY);
-    drawLeft(lines[1], textX, 256, 772 - textX, BODY);
+    drawLeft(lines[0], textX, TEXT1_Y, 772 - textX, BODY);
+    drawLeft(lines[1], textX, TEXT2_Y, 772 - textX, BODY);
   } while (display.nextPage());
 }
 

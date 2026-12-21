@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_CHARS = 110  # two lines in the bottom box
-STORM_CHARS = 90  # four short lines in the rain/snow box
+STORM_CHARS = 66  # three short lines in the rain/snow box
 NEWS_COUNT = 3
 RUN_HOURS = (14, 15, 16)  # forecast hours that cover a 2:30-4:30 PM run
 FEEDS = [
@@ -120,26 +120,40 @@ def find_event(data):
             "first": start, "last": end}
 
 
+def clock(t):
+    """datetime -> "Wed 3 PM" (what the model reads: no date maths for it to get wrong)."""
+    return f"{t:%a} {t.hour % 12 or 12} {'AM' if t.hour < 12 else 'PM'}"
+
+
 def storm_prompt(data, event):
     h = data["hourly"]
-    rows = []
-    for i in range(event["first"], event["last"] + 1):
+    rows, idx = [], range(event["first"], event["last"] + 1)
+    for i in idx:
+        start = datetime.fromisoformat(h["time"][i]) - timedelta(hours=1)  # each value covers the hour before
         rows.append(
-            f"{h['time'][i]}: {h['precipitation'][i]} in (rain {h['rain'][i] + h['showers'][i]:.3f}, "
-            f"snow {h['snowfall'][i]}), chance {h['precipitation_probability'][i]}%, "
+            f"{clock(start)}-{(start.hour + 1) % 12 or 12}: {h['precipitation'][i]:.2f} in "
+            f"(snow {h['snowfall'][i]:.1f} in), chance {h['precipitation_probability'][i]}%, "
             f"{describe(h['weather_code'][i])}, {round(h['temperature_2m'][i])}F, "
-            f"wind {round(h['wind_speed_10m'][i])} mph gusting {round(h['wind_gusts_10m'][i])}"
+            f"gusts {round(h['wind_gusts_10m'][i])} mph"
         )
+    peak = max(idx, key=lambda i: h["precipitation"][i])
+    gust = max(idx, key=lambda i: h["wind_gusts_10m"][i])
+    when = lambda i: clock(datetime.fromisoformat(h["time"][i]) - timedelta(hours=1))
+    temps = [h["temperature_2m"][i] for i in idx]
+    now = datetime.fromisoformat(data["current"]["time"])
     return (
-        f"Your reply is shown as-is in a small box on a black-and-white e-paper screen. "
-        f"Reply in at most {STORM_CHARS} characters (about {words(STORM_CHARS) - 1} words). Plain ASCII only: no emoji, no markdown, "
-        "no quotation marks, no degree symbol.\n\n"
-        f"It is now {data['current']['time']} local time in New Jersey. Hourly forecast for the next "
-        f"rain/snow event (each value covers the hour before its time):\n" + "\n".join(rows) + "\n\n"
-        "The screen already shows the type, the start and end times, the total amount and the chance, "
-        "so don't repeat those. Describe only the weather itself: how it builds, when it is heaviest, "
-        "wind, and any change in type or temperature. No advice and nothing about activities, "
-        "travel, commutes or running."
+        "Your reply is shown as-is in a small box on a black-and-white e-paper screen. "
+        f"Reply in at most {STORM_CHARS} characters (about {words(STORM_CHARS) - 1} words). "
+        "Plain ASCII only: no emoji, no markdown, no quotation marks, no degree symbol.\n\n"
+        f"It is now {clock(now)} in New Jersey. Hour-by-hour forecast for the next rain/snow event:\n"
+        + "\n".join(rows) + "\n\n"
+        f"Key facts: heaviest {when(peak)} ({h['precipitation'][peak]:.2f} in/hr); strongest gust "
+        f"{round(h['wind_gusts_10m'][gust])} mph {when(gust)}; temperature {round(min(temps))}-{round(max(temps))}F.\n\n"
+        "The screen already shows the type, the start and end times, the total and the chance: don't repeat "
+        "them. Write a terse forecaster's note about the weather only: how it starts, the heaviest stretch "
+        "with day and time, strong wind, any change to snow or ice. Use day names and times from the data "
+        "exactly (like Thu 3a-1p); never dates. No advice, nothing about travel or activities.\n"
+        "Example of the style: Drizzle Wed night; heavy rain Thu 3a-1p, gusts to 63. Snow Fri AM."
     )
 
 
@@ -173,7 +187,9 @@ def weather_prompt(text):
         f"(about {words(MAX_CHARS) - 1} words).\n\n"
         f"Today's forecast:\n{text}\n\n"
         "Say what today's weather is like, then what it will be like for a run between "
-        "2:30 and 4:30 PM, with a few words on what to wear for the run."
+        "2:30 and 4:30 PM, with what to wear for the run. Be specific: numbers, not adjectives.\n"
+        "Example of the style: Overcast today, 24-42F. Run 2:30-4:30: clear, 39-42F, feels 32-34F; "
+        "wear tights, layers, gloves."
     )
 
 
@@ -203,12 +219,12 @@ def shorten(text, limit):
 
 
 def call(client, messages):
-    # Haiku: the cheapest model, plenty for short summaries. Thinking off keeps it cheaper still.
+    # Haiku: the cheapest model. Thinking is on (adaptive, the default) at medium effort, which
+    # makes it read the forecast more carefully; it still costs a fraction of a cent per run.
     response = client.messages.create(
         model="claude-haiku-5-5",
-        max_tokens=2000,
-        thinking={"type": "disabled"},
-        output_config={"effort": "low"},
+        max_tokens=8000,
+        output_config={"effort": "medium"},
         messages=messages,
     )
     if response.stop_reason == "refusal":

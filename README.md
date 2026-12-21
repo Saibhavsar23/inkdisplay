@@ -26,8 +26,8 @@ The box at the bottom shows two lines from [summary.json](summary.json), with a 
 - `.github/workflows/summary.yml` runs [scripts/make_summary.py](scripts/make_summary.py) at 2 AM (weather + news), 2 PM and 8 PM (news only) Eastern, an hour later in summer, and commits `summary.json`.
 - After noon the box shows three news stories, a different one each hourly refresh (back to the first whenever a new summary arrives).
 - The right-hand box shows the next rain or snow that touches 5 AM-8 PM in the next 7 days, from when it starts to when it stops (dry gaps up to 3 hours count as the same storm), with its length, amount and chance from Open-Meteo, plus a short AI description from `summary.json` when it's about the same storm. An hour counts as wet if measurable precipitation has at least a 30% chance, or the chance is 70%+. The same rules are in the sketch and the script; keep them alike.
-- The weather box also shows tomorrow at 2:30 PM, for your run.
-- It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, thinking off) to write the text.
+- The weather card's right column follows the time of day: before noon, the rest of today every 2 hours; after noon, tomorrow at 7 AM, 2 PM and 5 PM plus 2:30 PM for your run.
+- It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, with thinking on) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
 - Run it now from the Actions tab: Daily summary > Run workflow.
 - `python scripts/make_summary.py --dry-run` prints the prompts without calling the API.

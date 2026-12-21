@@ -20,15 +20,17 @@ def degree_stand_in(name):
     return "/" if name == "InterHero" else "`"
 
 # name, pixel size, weight, first char, last char
+# Sizes and weights are on the big, heavy side so the screen reads from across a room:
+# thin strokes almost disappear on a black-and-white screen.
 FONTS = [
-    ("InterHero", 62, 700, "-", "9"),   # big numbers: minus, digits, and "/" drawn as the degree sign
-    ("InterTitle", 26, 700, " ", "~"),  # the date
-    ("InterBody", 17, 400, " ", "~"),
-    ("InterBodyBold", 17, 700, " ", "~"),
-    ("InterSmall", 14, 400, " ", "~"),
-    ("InterSmallBold", 14, 700, " ", "~"),
+    ("InterHero", 64, 800, "-", "9"),   # big numbers: minus, digits, and "/" drawn as the degree sign
+    ("InterTitle", 30, 800, " ", "~"),  # the date
+    ("InterBody", 20, 500, " ", "~"),
+    ("InterBodyBold", 20, 750, " ", "~"),
+    ("InterSmall", 16, 500, " ", "~"),
+    ("InterSmallBold", 16, 750, " ", "~"),
 ]
-THRESHOLD = 120  # 0-255: lower makes strokes a little heavier on the 1-bit screen
+THRESHOLD = 105  # 0-255: lower makes strokes a little heavier on the 1-bit screen
 
 
 def convert(ttf, name, size, weight, first, last):
