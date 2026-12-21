@@ -1,17 +1,21 @@
 {
   "version": 1,
   "date": "2026-12-20",
-  "generated": "2026-12-20T22:00-05:00",
-  "morning": "Overcast, 24-42F, 6% rain. Run 2:30-4:30: clear, 40-42F, feels 32-34F; wear tights, long sleeve, gloves.",
+  "generated": "2026-12-20T23:14-05:00",
+  "morning": "Overcast, 24-42F (feels 17-34F), near normal. Run 9-11: 29-35F (feels 22-26F); wear tights, hat, gloves.",
   "news": [
-    "Congress passed a college sports overhaul with national pay and transfer rules, sending it to Trump.",
-    "Trump Accounts give kids a $1,000 gift, but some parents skip them over privacy and Trump ties.",
-    "Senate ended the year without the annual defense bill, leaving military funding unsettled for NJ bases."
+    "Congress sent Trump a college sports overhaul setting national rules on athlete pay and transfers.",
+    "A storm with rain, snow and strong winds may disrupt Christmas travel for millions across the US this week.",
+    "Senate left Washington without passing the annual defense bill, delaying military policy and funding."
   ],
-  "afternoon": "Congress passed a college sports overhaul with national pay and transfer rules, sending it to Trump.",
+  "afternoon": "Congress sent Trump a college sports overhaul setting national rules on athlete pay and transfers.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T05:00",
-    "text": "Wind builds Wed night. Worst Thu 8a-12p, peak gust 65 mph Thu 10a. Eases Thu 1p-3p, drizzle after. No snow or ice; temps 42-62F."
+    "text": "Drizzle Wed night, rain Thu 3a, heavy Thu 9a-11a, gusts 65 Thu 10a. Eases Thu 1p, drizzle Thu 3p-Fri 5a. No snow or ice."
+  },
+  "normals": {
+    "high": 41,
+    "low": 26
   }
 }
