@@ -125,6 +125,39 @@ def clock(t):
     return f"{t:%a} {t.hour % 12 or 12} {'AM' if t.hour < 12 else 'PM'}"
 
 
+def hour_kind(h, i):
+    """One hour as a word a forecaster would use: dry, drizzle, light/steady/heavy rain or snow, ice, storms."""
+    code, amount = h["weather_code"][i], h["precipitation"][i] or 0
+    if not is_wet(h, i):
+        return "dry"
+    if code >= 95:
+        return "thunderstorms"
+    if code in (56, 57, 66, 67):
+        return "freezing rain"
+    snow = (h["snowfall"][i] or 0) > 0 or 71 <= code <= 77 or code in (85, 86)
+    if snow and (h["rain"][i] or 0) + (h["showers"][i] or 0) > 0:
+        return "rain and snow mix"
+    if 51 <= code <= 57 or (not snow and amount < 0.02):
+        return "drizzle"
+    size = "heavy" if amount >= 0.1 else "steady" if amount >= 0.03 else "light"
+    return f"{size} {'snow' if snow else 'rain'}"
+
+
+def phases(h, first, last):
+    """Group hours into stretches of the same kind: 'Wed 7 PM to Thu 2 AM: drizzle (max gusts 40 mph)'."""
+    out, start = [], first
+    for i in range(first, last + 2):
+        if i == last + 1 or hour_kind(h, i) != hour_kind(h, start):
+            begin = datetime.fromisoformat(h["time"][start]) - timedelta(hours=1)
+            end = datetime.fromisoformat(h["time"][i - 1])
+            gust = max(round(h["wind_gusts_10m"][k]) for k in range(start, i))
+            temps = [round(h["temperature_2m"][k]) for k in range(start, i)]
+            out.append(f"{clock(begin)} to {clock(end)}: {hour_kind(h, start)} "
+                       f"({min(temps)}-{max(temps)}F, gusts to {gust} mph)")
+            start = i
+    return out
+
+
 def storm_prompt(data, event):
     h = data["hourly"]
     rows, idx = [], range(event["first"], event["last"] + 1)
@@ -141,19 +174,25 @@ def storm_prompt(data, event):
     when = lambda i: clock(datetime.fromisoformat(h["time"][i]) - timedelta(hours=1))
     temps = [h["temperature_2m"][i] for i in idx]
     now = datetime.fromisoformat(data["current"]["time"])
+    # The 24 hours after it ends too, so a change to snow the next day gets mentioned
+    after_end = min(event["last"] + 24, len(h["time"]) - 1)
+    after = [p for p in phases(h, event["last"] + 1, after_end) if ": dry" not in p] if after_end > event["last"] else []
     return (
         "Your reply is shown as-is in a small box on a black-and-white e-paper screen. "
         f"Reply in at most {STORM_CHARS} characters (about {words(STORM_CHARS) - 1} words). "
         "Plain ASCII only: no emoji, no markdown, no quotation marks, no degree symbol.\n\n"
-        f"It is now {clock(now)} in New Jersey. Hour-by-hour forecast for the next rain/snow event:\n"
-        + "\n".join(rows) + "\n\n"
-        f"Key facts: heaviest {when(peak)} ({h['precipitation'][peak]:.2f} in/hr); strongest gust "
+        f"It is now {clock(now)} in New Jersey. The next rain/snow event, in stages:\n"
+        + "\n".join(phases(h, event["first"], event["last"])) + "\n"
+        + ("Within a day after it ends:\n" + "\n".join(after) + "\n" if after else "")
+        + f"\nKey facts: heaviest {when(peak)} ({h['precipitation'][peak]:.2f} in/hr); strongest gust "
         f"{round(h['wind_gusts_10m'][gust])} mph {when(gust)}; temperature {round(min(temps))}-{round(max(temps))}F.\n\n"
+        "Hour by hour:\n" + "\n".join(rows) + "\n\n"
         "The screen already shows the type, the start and end times, the total and the chance: don't repeat "
-        "them. Write a terse forecaster's note about the weather only: how it starts, the heaviest stretch "
-        "with day and time, strong wind, any change to snow or ice. Use day names and times from the data "
-        "exactly (like Thu 3a-1p); never dates. No advice, nothing about travel or activities.\n"
-        "Example of the style: Drizzle Wed night; heavy rain Thu 3a-1p, gusts to 63. Snow Fri AM."
+        "them. Tell the story of the storm in order, stage by stage: how it starts, how it builds or eases, "
+        "the worst stretch with day and time, strong wind, and any change to snow or ice, including within "
+        "a day after it ends. Use day names and times from the data exactly (like Thu 3a-1p); never dates. "
+        "Skip one-hour blips. Weather only: no advice, nothing about travel or activities.\n"
+        "Example of the style: Drizzle Wed night, heavy rain Thu AM, gusts 60. Snow Fri."
     )
 
 
