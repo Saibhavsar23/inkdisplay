@@ -1,18 +1,18 @@
 {
   "version": 1,
   "date": "2026-12-21",
-  "generated": "2026-12-21T01:38-05:00",
-  "morning": "Overcast, 24-42F (feels 17-34F), near normal. Run 9-11: 29-35F (feels 22-26F); wear tights, hat, gloves.",
+  "generated": "2026-12-21T11:22-05:00",
+  "morning": "Overcast, 32-50F today. Run 2:30-4:30: clear, 48-50F, feels 37-38F; wear tights and a windbreaker.",
   "news": [
-    "College sports overhaul heads to Trump with national pay and transfer rules, hitting Rutgers and NJ schools.",
-    "Storm may disrupt Christmas travel with rain, snow and wind, so NJ travelers should check flights.",
-    "Trump Accounts give kids a $1,000 gift, but some parents skip them over privacy and Trump ties."
+    "GOP-led Congress rushes to finish its priorities before Democrats take over Congress next year.",
+    "Over 200,000 immigrants await visas, mostly spouses and kids of U.S. citizens, stuck apart from family.",
+    "Frankie Valli, the Newark-born Four Seasons singer, dies at 92; the New Jersey native sold Jersey Shore-era hits worldwide."
   ],
-  "afternoon": "College sports overhaul heads to Trump with national pay and transfer rules, hitting Rutgers and NJ schools.",
+  "afternoon": "GOP-led Congress rushes to finish its priorities before Democrats take over Congress next year.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T07:00",
-    "text": "Heavy rain Thu 4a-2p, peaking Thu 12p. Gusts 57 Thu 10a-11a. Heavy again Thu 8p-11p. Snow Fri 4a-7a, 0.1 in."
+    "text": "Wed night drizzle builds to rain. Worst Thu 9a-12p, 0.86 in/hr at 11a, gusts 58 mph at 9a. Eases Thu PM. Snow Fri 4a-6a, feels 27F."
   },
   "normals": {
     "high": 41,
