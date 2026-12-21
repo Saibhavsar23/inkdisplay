@@ -12,6 +12,7 @@ struct Summary {
   String date;       // "YYYY-MM-DD": the day it was written for
   String generated;  // changes every run; restarts the news rotation
   String morning;
+  String morningDate;  // the day the weather line is for (it's only shown that day)
   String news[MAX_NEWS];
   int newsCount = 0;
   String stormStart, stormEnd, stormText;  // the next rain/snow event, times like "2026-12-23T19:00"
@@ -24,6 +25,7 @@ inline bool parseSummary(const String& json, Summary& s) {
   s.date = doc["date"] | "";
   s.generated = doc["generated"] | "";
   s.morning = toPrintable(doc["morning"] | "", 220);
+  s.morningDate = doc["morning_date"] | s.date.c_str();  // older files: same as date
   s.newsCount = 0;
   for (JsonVariant story : doc["news"].as<JsonArray>()) {
     if (s.newsCount == MAX_NEWS) break;

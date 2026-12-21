@@ -23,7 +23,7 @@ A missing or invalid value keeps the previous one. If the download fails, the bo
 
 The box at the bottom shows two lines from [summary.json](summary.json), with a label pill: "Today" (weather and run outlook) before noon, "News 1/3" etc. after noon, "Note" for your config message. The top right shows when the screen refreshed and when the AI summary was written.
 
-- `.github/workflows/summary.yml` runs [scripts/make_summary.py](scripts/make_summary.py) at 2 AM (weather + news), 2 PM and 8 PM (news only) Eastern, an hour later in summer, and commits `summary.json`.
+- `.github/workflows/summary.yml` starts [scripts/make_summary.py](scripts/make_summary.py) every hour (at :23). The script checks the local time and what's already in `summary.json`, and only calls the AI when something is due: the weather line once a day from 2 AM, the news after 2 AM, 2 PM and 8 PM. GitHub sometimes starts scheduled runs hours late or skips them; the next hour catches up. The weather line has its own date (`morning_date`) and the board shows it only on that day.
 - After noon the box shows three news stories, a different one each hourly refresh (back to the first whenever a new summary arrives).
 - The right-hand box shows the next rain or snow that touches 5 AM-8 PM in the next 7 days, from when it starts to when it stops (dry gaps up to 3 hours count as the same storm), with its length, amount and chance from Open-Meteo, plus a short AI description from `summary.json` when it's about the same storm. An hour counts as wet if measurable precipitation has at least a 30% chance, or the chance is 70%+. The same rules are in the sketch and the script; keep them alike.
 - The weather card shows the real temperature big, with "Feels like" under it. After 4:30 PM its bottom line is tonight's low instead of today's high/low.
@@ -32,7 +32,7 @@ The box at the bottom shows two lines from [summary.json](summary.json), with a 
 - The normal high and low for the date (10-year average from Open-Meteo's history) are worked out by the summary script and saved in `summary.json` as `normals`.
 - It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, with thinking on) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
-- Run it now from the Actions tab: Daily summary > Run workflow.
+- Run it now from the Actions tab: Daily summary > Run workflow (a manual run rewrites everything).
 - `python scripts/make_summary.py --dry-run` prints the prompts without calling the API.
 - If the day's summary hasn't been written, the box says so instead of showing yesterday's.
 

@@ -1121,7 +1121,8 @@ void setup() {
     if (summary.date != today) {
       boxText = "Today's summary isn't ready yet";
     } else if (now.tm_hour < 12) {
-      boxText = summary.morning;
+      // The weather line is written once a day; never show yesterday's (wrong run time, old numbers)
+      boxText = summary.morningDate == today ? summary.morning : String("Today's weather summary isn't ready yet");
       boxLabel = "Today";
     } else if (summary.newsCount && !alert.length()) {
       int i = nextNewsIndex(summary);

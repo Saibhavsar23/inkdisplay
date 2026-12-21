@@ -1,13 +1,14 @@
 """Writes summary.json for the display:
-  morning - one weather/run line, shown before noon (written at the 2 AM run only)
+  morning - one weather/run line, shown before noon (written once a day, from 2 AM)
   news    - three short news stories, shown after noon, one per hourly refresh
   storm   - a short, weather-only description of the next rain/snow event, for the right-hand box
 
-Runs in GitHub Actions at 2 AM (everything), 2 PM and 8 PM (news + storm).
-Needs the ANTHROPIC_API_KEY secret.
-Usage: python scripts/make_summary.py [--news-only] [--dry-run]
-  --news-only  keep the saved morning line, rewrite news and storm
-  --dry-run    print the prompts, no API call
+GitHub Actions starts it every hour. Each time it checks what's due (local time): the weather
+line once a day from 2 AM, the news after 2 AM, 2 PM and 8 PM, the storm note with either.
+If nothing is due it stops without calling the AI. Needs the ANTHROPIC_API_KEY secret.
+Usage: python scripts/make_summary.py [--force] [--dry-run]
+  --force    write everything now (manual runs from the Actions tab)
+  --dry-run  print the prompts, no API call
 """
 
 import json
@@ -264,10 +265,10 @@ def weather_prompt(text, run):
         f"Today's forecast:\n{text}\n\n"
         "Say what today's weather is like, then what it will be like for a run from "
         f"{run}, with what to wear for the run. Be specific: numbers, not adjectives. "
-        "Whenever you give a feels-like temperature, label it so it can't be mistaken for the real one "
-        "(42F, feels 34F). If today is far from normal for the date, say so briefly.\n"
-        "Example of the style: Overcast today, 24-42F (feels 18-36F). Run 2:30-4:30: clear, 40F, "
-        "feels 33F; wear tights, layers, gloves."
+        "Give the feels-like next to every temperature you mention, labeled so it can't be mistaken "
+        "for the real one (42F, feels 34F). If today is far from normal for the date, say so briefly.\n"
+        "Example of the style: Overcast today, 24-42F (feels 18-36F). Run 2:30-4:30: clear, 40F "
+        "(feels 33F); wear tights, layers, gloves."
     )
 
 
@@ -354,20 +355,52 @@ def ask_stories(client, prompt):
     return [fit(client, s, gfxfont.BOTTOM, MAX_CHARS) for s in stories[:NEWS_COUNT]]
 
 
+NEWS_HOURS = (2, 14, 20)  # local hours the news is rewritten (2 AM, 2 PM, 8 PM)
+MORNING_FROM = 2          # the day's weather line is written once, from 2 AM
+
+
+def due(old, now, force):
+    """What needs writing now. GitHub starts this every hour but sometimes hours late, so instead of
+    trusting the clock it was started at, check what's missing: anything late gets caught up."""
+    if force:
+        return True, True
+    today = now.date().isoformat()
+    morning = old.get("morning_date") != today and now.hour >= MORNING_FROM
+    slots = [now.replace(hour=h, minute=0, second=0, microsecond=0) for h in NEWS_HOURS]
+    slots.append(slots[-1] - timedelta(days=1))  # yesterday 8 PM, for just after midnight
+    last_slot = max(t for t in slots if t <= now)
+    try:
+        news_time = datetime.fromisoformat(old.get("news_generated", ""))
+    except ValueError:
+        news_time = None
+    news = news_time is None or news_time < last_slot
+    return morning, news
+
+
 def main():
     cfg = json.loads((ROOT / "config.json").read_text())
-    news_only = "--news-only" in sys.argv
+    path = ROOT / "summary.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
     data = forecast(cfg)
+    now = datetime.fromisoformat(data["current"]["time"])  # local time where the display is
+    need_morning, need_news = due(old, now, "--force" in sys.argv or "--dry-run" in sys.argv)
+    print(f"Local time {now:%a %H:%M}: weather line {'due' if need_morning else 'done'}, "
+          f"news {'due' if need_news else 'done'}")
+    if not (need_morning or need_news):
+        return  # nothing to do this hour: no AI call, no commit
+
     event = find_event(data)
     try:
-        normal = normals(cfg, datetime.fromisoformat(data["current"]["time"]))
+        normal = normals(cfg, now)
     except Exception as e:  # the board just skips the "colder than normal" alert without it
         print(f"Normals failed: {e}", file=sys.stderr)
-        normal = None
-    prompts = {"news": news_prompt(headlines())}
+        normal = old.get("normals")
+    prompts = {}
+    if need_news:
+        prompts["news"] = news_prompt(headlines())
     if event:
         prompts["storm"] = storm_prompt(data, event)
-    if not news_only:
+    if need_morning:
         prompts["morning"] = weather_prompt(weather_text(data, normal), run_for(data)[1])
 
     if "--dry-run" in sys.argv:
@@ -378,22 +411,25 @@ def main():
 
     import anthropic
 
-    path = ROOT / "summary.json"
-    old = json.loads(path.read_text()) if path.exists() else {}
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
-    news = ask_stories(client, prompts["news"])
-    summary = {
+    summary = dict(old)
+    summary.update({
         "version": 1,
-        "date": data["current"]["time"][:10],  # the board only shows this on the same local date
+        "date": now.date().isoformat(),
         # local time at the display's location; the board shows it as "AI summary 5:07 PM"
         "generated": datetime.now(timezone(timedelta(seconds=data["utc_offset_seconds"])))
                      .isoformat(timespec="minutes"),
-        "morning": ask(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS) if not news_only else old.get("morning", ""),
-        "news": news,
-        "afternoon": news[0] if news else "",  # for firmware v2 and older
-        "storm": None,
         "normals": normal,  # normal high/low for this date, for the "colder than normal" alert
-    }
+        "storm": None,
+    })
+    if need_morning:
+        summary["morning"] = ask(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS)
+        summary["morning_date"] = now.date().isoformat()  # the board shows it only on this day
+    if need_news:
+        news = ask_stories(client, prompts["news"])
+        summary["news"] = news
+        summary["afternoon"] = news[0] if news else ""  # for firmware v2 and older
+        summary["news_generated"] = now.isoformat(timespec="minutes")
     if event:
         summary["storm"] = {"start": event["start"], "end": event["end"],
                             "text": ask(client, prompts["storm"], gfxfont.STORM, STORM_CHARS)}

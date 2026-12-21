@@ -1,13 +1,13 @@
 name: Daily summary
 
-# GitHub's clock is UTC. These are 2 AM, 2 PM and 8 PM Eastern in winter
-# (an hour later in summer), and GitHub often starts scheduled runs a bit late.
+# Starts every hour. The script checks the local time and what's already written, and only calls
+# the AI when something is due (weather line once a day from 2 AM; news after 2 AM, 2 PM, 8 PM).
+# GitHub can start scheduled runs hours late or skip them; the next hour then catches up.
+# Minute 23, not 0: the top of the hour is when GitHub is busiest and delays are worst.
 on:
   schedule:
-    - cron: "0 7 * * *"   # 2 AM: weather line + news line
-    - cron: "0 19 * * *"  # 2 PM: news only
-    - cron: "0 1 * * *"   # 8 PM: news only
-  workflow_dispatch:      # manual runs write both
+    - cron: "23 * * * *"
+  workflow_dispatch:      # manual runs write everything now
 
 permissions:
   contents: write
@@ -30,10 +30,10 @@ jobs:
       - name: Write summary.json
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          SCHEDULE: ${{ github.event.schedule }}
+          EVENT: ${{ github.event_name }}
         run: |
-          if [ -n "$SCHEDULE" ] && [ "$SCHEDULE" != "0 7 * * *" ]; then
-            python scripts/make_summary.py --news-only
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            python scripts/make_summary.py --force
           else
             python scripts/make_summary.py
           fi
