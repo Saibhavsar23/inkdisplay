@@ -4,10 +4,18 @@ name: Daily summary
 # the AI when something is due (weather line once a day from 2 AM; news after 2 AM, 2 PM, 8 PM).
 # GitHub can start scheduled runs hours late or skip them; the next hour then catches up.
 # Minute 23, not 0: the top of the hour is when GitHub is busiest and delays are worst.
+# An outside timer (cron-job.org) also starts it every hour through GitHub's API, with
+# force=false, because GitHub's own schedule has run hours late. Two runs in one hour are
+# harmless: the second finds nothing due.
 on:
   schedule:
     - cron: "23 * * * *"
-  workflow_dispatch:      # manual runs write everything now
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rewrite everything now (off: only what's due)"
+        type: boolean
+        default: true     # manual runs from the Actions tab rewrite everything
 
 permissions:
   contents: write
@@ -30,9 +38,9 @@ jobs:
       - name: Write summary.json
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          EVENT: ${{ github.event_name }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
         run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then
+          if [ "$FORCE" = "true" ]; then
             python scripts/make_summary.py --force
           else
             python scripts/make_summary.py
