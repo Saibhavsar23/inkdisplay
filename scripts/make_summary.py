@@ -288,11 +288,12 @@ def weather_prompt(text, run):
 def news_prompt(news):
     return (
         f"{STYLE}\n\nToday's headlines:\n{news}\n\n"
-        f"Pick the {NEWS_COUNT} most important separate stories for a reader in New Jersey, USA. "
+        f"Pick the {NEWS_COUNT} most important separate stories for a reader in the USA. "
         f"Write each as one or two short sentences of at most {MAX_CHARS} characters (about "
-        f"{words(MAX_CHARS) - 1} words), saying what "
-        f"happened and why it matters. Put each story on its own line: exactly {NEWS_COUNT} lines, "
-        "no numbering, no blank lines."
+        f"{words(MAX_CHARS) - 1} words), saying what happened. Use only facts stated in that story's "
+        "headline and description above: don't add local angles, consequences, numbers or names that "
+        "aren't there. If the description doesn't say why it matters, don't guess. "
+        f"Put each story on its own line: exactly {NEWS_COUNT} lines, no numbering, no blank lines."
     )
 
 
@@ -310,6 +311,9 @@ def shorten(text, limit):
     return text[: limit - 3].rsplit(" ", 1)[0] + "..."
 
 
+USAGE = {"calls": 0, "input": 0, "output": 0}  # printed at the end of each run
+
+
 def call(client, messages):
     # Haiku: the cheapest model. Thinking is on (adaptive, the default) at medium effort, which
     # makes it read the forecast more carefully; it still costs a fraction of a cent per run.
@@ -319,6 +323,9 @@ def call(client, messages):
         output_config={"effort": "medium"},
         messages=messages,
     )
+    USAGE["calls"] += 1
+    USAGE["input"] += response.usage.input_tokens
+    USAGE["output"] += response.usage.output_tokens
     if response.stop_reason == "refusal":
         raise RuntimeError("the model declined this request")
     return response, "".join(b.text for b in response.content if b.type == "text")
@@ -448,6 +455,10 @@ def main():
                             "text": ask(client, prompts["storm"], gfxfont.STORM, STORM_CHARS)}
     path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
+    # Haiku 5.5: $0.10 per million input tokens, $0.50 per million output tokens
+    cost = USAGE["input"] / 1e6 * 0.10 + USAGE["output"] / 1e6 * 0.50
+    print(f"AI use this run: {USAGE['calls']} calls, {USAGE['input']} tokens in, "
+          f"{USAGE['output']} tokens out, about ${cost:.4f}")
 
 
 if __name__ == "__main__":

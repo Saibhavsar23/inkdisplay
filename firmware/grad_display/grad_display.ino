@@ -49,6 +49,7 @@ struct Hour {
   uint8_t chance, code;
   float amount, rain, snow, temp, feels, wind, gust;  // inches; F (feels = feels-like); mph
   float dew, uv;                                      // dew point F, UV index
+  bool isDay;                                         // daylight (for sun or moon icons)
 };
 Hour hours[FORECAST_DAYS * 24];
 int hourCount = 0;
@@ -176,7 +177,7 @@ Weather fetchWeather() {
                "&longitude=" + String(config.longitude, 2) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day"
                "&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,rain,"
-               "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,dew_point_2m,uv_index"
+               "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,dew_point_2m,uv_index,is_day"
                "&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto"
                "&forecast_days=" + String(FORECAST_DAYS);
   if (!http.begin(client, url)) return w;
@@ -209,7 +210,7 @@ void readHourly(JsonObject hourly, Weather &w) {
   JsonArray rain = hourly["rain"], showers = hourly["showers"], snow = hourly["snowfall"];
   JsonArray code = hourly["weather_code"], gust = hourly["wind_gusts_10m"];
   JsonArray feels = hourly["apparent_temperature"], wind = hourly["wind_speed_10m"];
-  JsonArray dew = hourly["dew_point_2m"], uv = hourly["uv_index"];
+  JsonArray dew = hourly["dew_point_2m"], uv = hourly["uv_index"], isDay = hourly["is_day"];
   float hiT = -1000, loT = 1000, tmrwHiT = -1000;
   String date;
   int day = -1;
@@ -233,6 +234,7 @@ void readHourly(JsonObject hourly, Weather &w) {
     h.wind = wind[i] | 0.0f;
     h.dew = dew[i] | -1000.0f;
     h.uv = uv[i] | 0.0f;
+    h.isDay = (isDay[i] | (h.hour >= 7 && h.hour <= 17 ? 1 : 0)) == 1;
 
     if (h.temp > -1000 && day == 0) {
       hiT = max(hiT, h.temp);
@@ -321,10 +323,10 @@ void findStorm(Weather &w) {
   s.endHour = hours[end].hour;
   for (int k = start; k <= end; k++) {
     const Hour &h = hours[k];
+    s.rain += h.rain;  // totals count every hour from start to end, even light ones
+    s.snow += h.snow;
     if (!isWet(h)) continue;
     s.chance = max(s.chance, (int)h.chance);
-    s.rain += h.rain;
-    s.snow += h.snow;
     s.gust = max(s.gust, (int)lroundf(h.gust));
     if (h.amount > s.peak) {
       s.peak = h.amount;
@@ -878,7 +880,7 @@ void drawWeatherCard(const Weather &w) {
       const Hour *h = findHour(0, hour);
       int y = ROW_Y + row * ROW_STEP;
       drawLeft(shortHour(hour), COL_L, y, 40, SMALL);
-      if (h) drawMiniIcon(h->code, hour >= 7 && hour <= 17, COL_L + 50, y - 6);
+      if (h) drawMiniIcon(h->code, h->isDay, COL_L + 50, y - 6);
       display.setFont(BODY_B);
       drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
       row++;
@@ -890,7 +892,7 @@ void drawWeatherCard(const Weather &w) {
       const Hour *h = findHour(1, tmrwHours[k]);
       int y = ROW_Y + k * ROW_STEP;
       drawLeft(shortHour(tmrwHours[k]), COL_L, y, 40, SMALL);
-      if (h) drawMiniIcon(h->code, tmrwHours[k] <= 17, COL_L + 50, y - 6);
+      if (h) drawMiniIcon(h->code, h->isDay, COL_L + 50, y - 6);
       display.setFont(BODY_B);
       drawRight(h && h->temp > -1000 ? tempText(lroundf(h->temp)) : String("--"), COL_R, y);
     }
@@ -901,7 +903,8 @@ void drawWeatherCard(const Weather &w) {
       display.setFont(SMALL_B);
       drawRight(String(r.chance) + "%", COL_R, RUN_LABEL_Y);
     } else {
-      drawMiniIcon(r.code, true, COL_R - 10, RUN_LABEL_Y - 6);
+      const Hour *runHour = findHour(1, r.hour);
+      drawMiniIcon(r.code, runHour ? runHour->isDay : true, COL_R - 10, RUN_LABEL_Y - 6);
     }
     drawLeft(tempText(r.temp), COL_L, RUN_Y, 50, BODY_B);
     display.setFont(SMALL);
