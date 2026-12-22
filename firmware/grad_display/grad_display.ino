@@ -425,6 +425,45 @@ void fetchNwsAlerts(const Weather &w) {
   http.end();
 }
 
+// Has it already frozen (32F or below) this autumn? Looks up the real daily lows for the past
+// 92 days (Open-Meteo, 2 KB) and checks the days since August 1. Returns true if the download
+// fails too: better to miss a "first freeze" alert than to show a wrong one.
+bool alreadyFrozeThisSeason(const Weather &w) {
+  if (!w.ok) return true;
+  WiFiClientSecure client;
+  client.setInsecure();  // fine for public data
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(8000);
+  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(config.latitude, 2) +
+               "&longitude=" + String(config.longitude, 2) +
+               "&daily=temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&past_days=92&forecast_days=1";
+  bool froze = true;
+  if (http.begin(client, url) && http.GET() == 200) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getString())) {
+      int seasonYear = w.month >= 8 ? w.year : w.year - 1;
+      char seasonStart[11], today[11];
+      snprintf(seasonStart, sizeof(seasonStart), "%04d-08-01", seasonYear);
+      snprintf(today, sizeof(today), "%04d-%02d-%02d", w.year, w.month, w.day);
+      JsonArray days = doc["daily"]["time"], lows = doc["daily"]["temperature_2m_min"];
+      froze = false;
+      for (size_t i = 0; i < days.size(); i++) {
+        const char *day = days[i] | "";
+        // Days already over, since August 1 (dates like "2026-11-25" sort as text)
+        if (strcmp(day, seasonStart) >= 0 && strcmp(day, today) < 0 && !lows[i].isNull() && lows[i].as<float>() <= 32) {
+          froze = true;
+          break;
+        }
+      }
+    }
+  } else {
+    Serial.println("Past lows download failed: skipping the first-freeze alert");
+  }
+  http.end();
+  return froze;
+}
+
 struct tm gradDate() {
   struct tm target = {};
   target.tm_year = config.gradYear - 1900;
@@ -1302,6 +1341,8 @@ void setup() {
   Summary summary = fetchSummary();
   fetchAirQuality();
   fetchNwsAlerts(w);
+  // Only needed for the "first freeze" alert, which can only happen August to December
+  bool frozeAlready = !(w.ok && w.month >= 8) || alreadyFrozeThisSeason(w);
   WiFi.disconnect(true);
 
   // Backup: if the time servers failed, take today's date from the weather service
@@ -1322,18 +1363,9 @@ void setup() {
   // before noon, and after noon one of the news stories, a different one each refresh
   // The label pill beside it says which: "Note", "Today", or "News 2/3".
   // An alert replaces it for that refresh (and the news rotation waits).
-  // First freeze: remember once it's been 32 or colder this autumn (the season starts in August)
   AlertContext ctx;
   ctx.clockOk = time(nullptr) > 1700000000;
-  if (w.ok) {
-    int season = w.month >= 8 ? w.year : w.year - 1;
-    Preferences prefs;
-    if (prefs.begin("grad", false)) {
-      if (w.temp <= 32 && prefs.getInt("freezeSeason", 0) != season) prefs.putInt("freezeSeason", season);
-      ctx.firstFreezeDone = prefs.getInt("freezeSeason", 0) == season;
-      prefs.end();
-    }
-  }
+  ctx.firstFreezeDone = frozeAlready;
   String alert = findAlert(w, summary, ctx);
   if (alert.length()) Serial.println("Alert: " + alert);
   // One hour on, one hour off: a new alert shows straight away, the next refresh shows the usual
