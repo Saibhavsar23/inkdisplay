@@ -44,6 +44,7 @@ The box at the bottom shows two lines from [summary.json](summary.json), with a 
 - The normal high and low for the date (10-year average from Open-Meteo's history) are worked out by the summary script and saved in `summary.json` as `normals`.
 - It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, with thinking on) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
+- GitHub's own schedule has run hours late, so a free outside timer also starts it: a cron-job.org job ("inkdisplay hourly summary", every hour at :05, New York time) sends a POST to `https://api.github.com/repos/Saibhavsar23/inkdisplay/actions/workflows/summary.yml/dispatches` with body `{"ref":"main","inputs":{"force":"false"}}`. It uses a fine-grained GitHub token ("inkdisplay hourly summary (cron-job.org)", no expiry) that can only start workflows in this repository. If summaries stop: check the job's history on cron-job.org, and the token under GitHub Settings > Developer settings > Fine-grained tokens. Revoking the token stops the timer; GitHub's own schedule keeps running.
 - Run it now from the Actions tab: Daily summary > Run workflow (a manual run rewrites everything).
 - `python scripts/make_summary.py --dry-run` prints the prompts without calling the API.
 - If the day's summary hasn't been written, the box says so instead of showing yesterday's.
