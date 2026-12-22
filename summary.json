@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-21",
-  "generated": "2026-12-21T20:10-05:00",
-  "morning": "Overcast, 52F (feels 41F), 11F above normal. Run 2:30-4:30: clear, 51F (feels 39F); wear tights, windbreaker.",
+  "generated": "2026-12-21T20:40-05:00",
+  "morning": "Overcast 52F (feels 41F), above normal. Run 2:30-4:30: clear, 52F (feels 39F); tights, wind shell, gloves.",
   "news": [
-    "Congress passed a bill restricting advanced chip sales to US adversaries and requiring location trackers on them.",
+    "Congress passed a bill limiting advanced chip sales to U.S. adversaries and requiring location trackers.",
     "Congress overrode Trump's veto to enact a second Epstein transparency law.",
-    "GOP-led Congress is finishing a slate of priorities before Democrats take control of Congress."
+    "Senators burned the midnight oil to finish GOP priorities before Democrats take control of Congress."
   ],
-  "afternoon": "Congress passed a bill restricting advanced chip sales to US adversaries and requiring location trackers on them.",
+  "afternoon": "Congress passed a bill limiting advanced chip sales to U.S. adversaries and requiring location trackers.",
   "storm": {
     "start": "2026-12-23T19:00",
     "end": "2026-12-25T07:00",
-    "text": "Builds Thu AM, peaks Thu 10a at 0.69 in/hr, gusts 58 mph Thu 8a. Eases Thu PM; rain-snow mix Fri 2a-5a, 0.1 in snow."
+    "text": "Builds Thu 12a-10a, peaks Thu 10a-11a at 0.69 in/hr. Gusts to 58 mph Thu 8a. Eases Thu PM, then light snow Fri 2a-5a, 0.1 in."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
   "morning_date": "2026-12-21",
-  "news_generated": "2026-12-21T20:00"
+  "news_generated": "2026-12-21T20:30"
 }
