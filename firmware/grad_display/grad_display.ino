@@ -53,6 +53,8 @@ struct Hour {
 };
 Hour hours[FORECAST_DAYS * 24];
 int hourCount = 0;
+String forecastStart;  // the first hourly time in the forecast, like "2026-12-21T00:00"
+
 
 // Air quality (US AQI) for today and tomorrow, by the same hour index as hours[]: overall,
 // and the parts from fine particles (smoke, haze) and ozone. -1 = unknown.
@@ -215,6 +217,7 @@ void readHourly(JsonObject hourly, Weather &w) {
   String date;
   int day = -1;
   hourCount = 0;
+  forecastStart = time[0] | "";
   for (size_t i = 0; i < time.size(); i++) {
     String ts = time[i] | "";
     if (ts.length() < 13) continue;
@@ -357,6 +360,12 @@ void fetchAirQuality() {
     JsonDocument doc;
     if (!deserializeJson(doc, http.getString())) {
       JsonArray all = doc["hourly"]["us_aqi"], pm = doc["hourly"]["us_aqi_pm2_5"], o3 = doc["hourly"]["us_aqi_ozone"];
+      // Hour i here must be hour i of the forecast; if the first times differ, don't use it at all
+      if (String(doc["hourly"]["time"][0] | "") != forecastStart) {
+        Serial.println("Air quality hours don't line up with the forecast: skipping");
+        http.end();
+        return;
+      }
       for (size_t i = 0; i < all.size() && aqCount < AQ_HOURS; i++, aqCount++) {
         aqi[aqCount] = all[i] | -1;
         aqiPm[aqCount] = pm[i] | -1;
@@ -408,15 +417,20 @@ void fetchNwsAlerts(const Weather &w) {
         for (JsonObject a : doc["features"].as<JsonArray>()) {
           JsonObject p = a["properties"];
           if (nwsCount >= MAX_NWS || strcmp(p["severity"] | "Unknown", order[level]) != 0) continue;
-          String text = p["event"] | "Weather alert";
+          String event = p["event"] | "Weather alert";
           const char *onset = p["onset"].as<const char *>();
+          // Only "ends" is when the hazard ends. ("expires" is just when the message is replaced,
+          // so it isn't shown: no end time is better than a wrong one.)
           const char *ends = p["ends"].as<const char *>();
-          if (!ends) ends = p["expires"].as<const char *>();
-          time_t start = parseTime(onset ? String(onset) : String(""));
           time_t nowT = forecastTime(w, 0, w.hour) + w.minute * 60;
+          time_t start = onset ? parseTime(String(onset)) : 0, end = ends ? parseTime(String(ends)) : 0;
+          if (end && end <= nowT) continue;  // already over
+          bool dup = false;                  // an update and its original: show it once
+          for (int k = 0; k < nwsCount; k++) dup |= nwsText[k].startsWith(event);
+          if (dup) continue;
+          String text = event;
           if (start && start > nowT) text += " from " + alertTime(w, onset);
-          String until = alertTime(w, ends);
-          if (until.length()) text += " until " + until;
+          if (end) text += " until " + alertTime(w, ends);
           nwsText[nwsCount++] = text;
         }
       }
@@ -595,7 +609,11 @@ const char* precipType(const Storm &s) {
   bool rain = s.rain >= 0.01;
   if (snow && rain) return "Rain & snow";
   if (snow) return "Snow";
-  if (!rain && s.hours && s.tempSum / s.hours <= 32) return "Snow";  // only a chance given: guess by temperature
+  if (!rain && s.hours) {  // only a chance given, no amounts: go by temperature, and say so if unclear
+    float avg = s.tempSum / s.hours;
+    if (avg <= 28) return "Snow";
+    if (avg <= 36) return "Rain or snow";
+  }
   return "Rain";
 }
 
@@ -1026,7 +1044,8 @@ void drawRainCard(const Weather &w, const String &aiText) {
 // Something notable coming? Returns a short warning for the bottom banner, or "" if nothing.
 // Checked in this order, most important first; the banner shows the first two.
 const float ALERT_STORM_RAIN = 0.5, ALERT_STORM_SNOW = 1.0;  // a storm worth a warning, inches
-const float ALERT_HEAVY_RAIN = 1.0;   // inches in the next 24 hours
+const float ALERT_HEAVY_RAIN = 1.0;   // inches of rain in the next 24 hours
+const float ALERT_HEAVY_SNOW = 4.0;   // inches of snow in the next 24 hours
 const int ALERT_GUST = 40;            // mph in the next 12 hours
 const int ALERT_COLD = 10, ALERT_HEAT = 95;  // feels-like, F, in the next 12 hours
 const int ALERT_VS_NORMAL = 12;       // degrees from the normal high for the date
@@ -1115,18 +1134,20 @@ String findAlert(const Weather &w, const Summary &summary, const AlertContext &c
   }
 
   // 7-9. The next 12 hours (24 for rain): heavy rain, high winds, extreme feels-like
-  float rain24 = 0;
+  float rain24 = 0, snow24 = 0;  // rain (liquid) and snowfall (depth) in the next 24 hours
   int gust = 0, gustAt = -1, coldAt = -1, hotAt = -1;
   float cold = 1000, hot = -1000;
   for (int i = first; i < hourCount && i < first + 24; i++) {
     const Hour &h = hours[i];
-    rain24 += h.amount;
+    rain24 += h.rain;
+    snow24 += h.snow;
     if (i >= first + 12) continue;
     if (h.gust > gust) { gust = lroundf(h.gust); gustAt = i; }
     if (h.feels < cold) { cold = h.feels; coldAt = i; }
     if (h.feels > hot) { hot = h.feels; hotAt = i; }
   }
   if (!stormAlert && rain24 >= ALERT_HEAVY_RAIN) add("Heavy rain: " + String(rain24, 1) + " in in the next 24 hours");
+  if (!stormAlert && snow24 >= ALERT_HEAVY_SNOW) add("Heavy snow: " + String(snow24, 1) + " in in the next 24 hours");
   if (gust >= ALERT_GUST && !(stormAlert && s.gust >= ALERT_GUST)) {
     add("High winds: gusts to " + String(gust) + " mph around " + timeLabel(w, hours[gustAt].day, hours[gustAt].hour));
   }

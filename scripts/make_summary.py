@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gfxfont  # noqa: E402  (measures text with the display's fonts)
+import factcheck  # noqa: E402  (checks the AI's numbers against the data)
 
 ROOT = Path(__file__).resolve().parent.parent
 # Lengths to aim for. Whether text really fits is checked with the display's fonts (gfxfont.py).
@@ -259,10 +260,10 @@ def headlines():
             title = (item.findtext("title") or "").strip()
             desc = (item.findtext("description") or "").strip()
             if title:
-                items.append(f"- {title}: {desc[:200]}")
+                items.append((to_ascii(title), to_ascii(re.sub(r"<[^>]+>", " ", desc))[:200]))
     if not items:
         raise RuntimeError("no headlines from any feed")
-    return "\n".join(items)
+    return items  # (title, description) pairs
 
 
 STYLE = (
@@ -285,7 +286,8 @@ def weather_prompt(text, run):
     )
 
 
-def news_prompt(news):
+def news_prompt(items):
+    news = "\n".join(f"- {t}: {d}" for t, d in items)
     return (
         f"{STYLE}\n\nToday's headlines:\n{news}\n\n"
         f"Pick the {NEWS_COUNT} most important separate stories for a reader in the USA. "
@@ -357,14 +359,38 @@ def fit(client, text, box, limit):
     return best
 
 
-def ask(client, prompt, box, limit):
-    """One piece of text that fits `box`; `limit` is the length to aim for if it needs shortening."""
-    _, raw = call(client, [{"role": "user", "content": prompt}])
-    return fit(client, to_ascii(raw), box, limit)
+def trim_to_fit(text, box):
+    """Cut whole words until it fits (no AI): for the plain fallbacks."""
+    while not gfxfont.fits_box(text, box) and " " in text:
+        text = text.rsplit(" ", 1)[0].rstrip(",;:") + "..."
+        text = text.replace("......", "...")
+    return text
 
 
-def ask_stories(client, prompt):
-    """NEWS_COUNT stories, one per line, each at most MAX_CHARS."""
+def ask_checked(client, prompt, box, limit, check, name):
+    """Text that fits `box` and passes `check` (a list of problems, [] if fine). One rewrite with the
+    problems pointed out; if it still fails, returns None and the caller uses plain text instead."""
+    messages = [{"role": "user", "content": prompt}]
+    for attempt in range(2):
+        response, raw = call(client, messages)
+        text = fit(client, to_ascii(raw), box, limit)
+        problems = check(text)
+        if not problems:
+            return text
+        print(f"Fact check, {name}, try {attempt + 1}: {'; '.join(problems)} | text: {text}")
+        messages += [
+            {"role": "assistant", "content": response.content},
+            {"role": "user", "content": "Some details aren't in the data: " + "; ".join(problems) +
+             ". Rewrite it using only numbers, days and times that appear in the data above."},
+        ]
+    print(f"Fact check, {name}: still failing, using plain text from the data instead")
+    return None
+
+
+def ask_stories(client, prompt, items):
+    """NEWS_COUNT stories, one per line, each fitting the bottom box and passing the fact check.
+    A story that fails twice is replaced by the headline it came from."""
+    source = "\n".join(f"{t} {d}" for t, d in items)
     stories = []
     for _ in range(2):  # a second try only if it didn't give NEWS_COUNT lines
         _, raw = call(client, [{"role": "user", "content": prompt}])
@@ -372,7 +398,22 @@ def ask_stories(client, prompt):
         stories = [s for s in stories if s]
         if len(stories) >= NEWS_COUNT:
             break
-    return [fit(client, s, gfxfont.BOTTOM, MAX_CHARS) for s in stories[:NEWS_COUNT]]
+    checked = []
+    for story in stories[:NEWS_COUNT]:
+        text = fit(client, story, gfxfont.BOTTOM, MAX_CHARS)
+        problems = factcheck.check_news(text, source)
+        if problems:
+            print(f"Fact check, news: {'; '.join(problems)} | text: {text}")
+            _, raw = call(client, [{"role": "user", "content": (
+                f"{STYLE}\n\nHeadlines:\n{source}\n\nThis summary has details that aren't in the headlines: "
+                + "; ".join(problems) + f". Rewrite it in at most {MAX_CHARS} characters using only facts from "
+                "the headlines. Reply with only the new text.\n\n" + text)}])
+            text = fit(client, to_ascii(raw), gfxfont.BOTTOM, MAX_CHARS)
+            if factcheck.check_news(text, source):
+                text = trim_to_fit(factcheck.best_headline(story, items), gfxfont.BOTTOM)
+                print(f"Fact check, news: still failing, using the headline instead: {text}")
+        checked.append(text)
+    return checked
 
 
 NEWS_HOURS = (2, 14, 20)  # local hours the news is rewritten (2 AM, 2 PM, 8 PM)
@@ -417,7 +458,8 @@ def main():
         normal = old.get("normals")
     prompts = {}
     if need_news:
-        prompts["news"] = news_prompt(headlines())
+        items = headlines()
+        prompts["news"] = news_prompt(items)
     if event:
         prompts["storm"] = storm_prompt(data, event)
     if need_morning:
@@ -443,16 +485,24 @@ def main():
         "storm": None,
     })
     if need_morning:
-        summary["morning"] = ask(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS)
+        run_hours, run_label = run_for(data)
+        facts = factcheck.morning_facts(data, normal)
+        summary["morning"] = (
+            ask_checked(client, prompts["morning"], gfxfont.BOTTOM, MAX_CHARS,
+                        lambda t: factcheck.check_weather(t, facts), "weather line")
+            or trim_to_fit(factcheck.plain_morning(data, normal, run_hours, run_label), gfxfont.BOTTOM))
         summary["morning_date"] = now.date().isoformat()  # the board shows it only on this day
     if need_news:
-        news = ask_stories(client, prompts["news"]) or old.get("news", [])  # never blank the screen
+        news = ask_stories(client, prompts["news"], items) or old.get("news", [])  # never blank the screen
         summary["news"] = news
         summary["afternoon"] = news[0] if news else ""  # for firmware v2 and older
         summary["news_generated"] = now.isoformat(timespec="minutes")
     if event:
-        summary["storm"] = {"start": event["start"], "end": event["end"],
-                            "text": ask(client, prompts["storm"], gfxfont.STORM, STORM_CHARS)}
+        facts = factcheck.storm_facts(data, event["first"], event["last"])
+        text = ask_checked(client, prompts["storm"], gfxfont.STORM, STORM_CHARS,
+                           lambda t: factcheck.check_weather(t, facts), "storm note")
+        # No text if it fails: the board then shows its own facts (heaviest hour, gusts) instead
+        summary["storm"] = {"start": event["start"], "end": event["end"], "text": text or ""}
     path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     # Haiku 5.5: $0.10 per million input tokens, $0.50 per million output tokens
