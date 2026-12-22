@@ -48,9 +48,21 @@ struct Hour {
   int8_t day, hour;  // day 0 = today
   uint8_t chance, code;
   float amount, rain, snow, temp, feels, wind, gust;  // inches; F (feels = feels-like); mph
+  float dew, uv;                                      // dew point F, UV index
 };
 Hour hours[FORECAST_DAYS * 24];
 int hourCount = 0;
+
+// Air quality (US AQI) for today and tomorrow, by the same hour index as hours[]: overall,
+// and the parts from fine particles (smoke, haze) and ozone. -1 = unknown.
+const int AQ_HOURS = 48;
+int16_t aqi[AQ_HOURS], aqiPm[AQ_HOURS], aqiOzone[AQ_HOURS];
+int aqCount = 0;
+
+// Official National Weather Service alerts for this spot (up to 3, most severe first)
+const int MAX_NWS = 3;
+String nwsText[MAX_NWS];
+int nwsCount = 0;
 
 // The next rain/snow event that touches 5 AM-8 PM, from its first to its last wet hour
 struct Storm {
@@ -76,6 +88,8 @@ struct Run {
   int temp = NO_DATA, feels = NO_DATA, wind = 0, code = 0;
   int chance = 0;       // highest rain chance during the run, %
   int rainHour = -1;    // hour rain is likely to start during the run, or -1
+  int thunderHour = -1; // hour thunderstorms are likely during the run, or -1
+  int dew = NO_DATA, uv = 0;  // dew point F; highest UV index
 };
 
 struct Weather {
@@ -89,6 +103,12 @@ struct Weather {
   int weekday = 0;                        // today, 0 = Sunday
   // Local date and time as reported by the weather API (a backup for the time servers)
   int year = 0, month = 0, day = 0, hour = 12, minute = 0;
+};
+
+// Facts about this board that the alerts need, beyond the forecast
+struct AlertContext {
+  bool clockOk = false;   // the real clock is set (needed for clock changes)
+  bool firstFreezeDone = false;  // there's already been a freeze this autumn
 };
 
 // (Functions go below the structs: Arduino puts its automatic declarations above the first one.)
@@ -156,7 +176,7 @@ Weather fetchWeather() {
                "&longitude=" + String(config.longitude, 2) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day"
                "&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,rain,"
-               "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m"
+               "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,dew_point_2m,uv_index"
                "&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto"
                "&forecast_days=" + String(FORECAST_DAYS);
   if (!http.begin(client, url)) return w;
@@ -189,6 +209,7 @@ void readHourly(JsonObject hourly, Weather &w) {
   JsonArray rain = hourly["rain"], showers = hourly["showers"], snow = hourly["snowfall"];
   JsonArray code = hourly["weather_code"], gust = hourly["wind_gusts_10m"];
   JsonArray feels = hourly["apparent_temperature"], wind = hourly["wind_speed_10m"];
+  JsonArray dew = hourly["dew_point_2m"], uv = hourly["uv_index"];
   float hiT = -1000, loT = 1000, tmrwHiT = -1000;
   String date;
   int day = -1;
@@ -210,6 +231,8 @@ void readHourly(JsonObject hourly, Weather &w) {
     h.gust = gust[i] | 0.0f;
     h.feels = feels[i] | h.temp;
     h.wind = wind[i] | 0.0f;
+    h.dew = dew[i] | -1000.0f;
+    h.uv = uv[i] | 0.0f;
 
     if (h.temp > -1000 && day == 0) {
       hiT = max(hiT, h.temp);
@@ -236,11 +259,14 @@ Run runFor(int d, bool weekend) {
   r.feels = lroundf((a->feels + b->feels) / 2);
   r.wind = lroundf((a->wind + b->wind) / 2);
   r.code = b->code;
+  if (a->dew > -1000 && b->dew > -1000) r.dew = lroundf((a->dew + b->dew) / 2);
+  r.uv = lroundf(max(a->uv, b->uv));
   for (int hour = r.hour + 1; hour <= r.hour + (r.minute ? 3 : 2); hour++) {
     const Hour *h = findHour(d, hour);
     if (!h) continue;
     r.chance = max(r.chance, (int)h->chance);
     if (r.rainHour < 0 && isWet(*h)) r.rainHour = hour - 1;
+    if (r.thunderHour < 0 && h->code >= 95) r.thunderHour = hour - 1;
   }
   return r;
 }
@@ -311,6 +337,92 @@ void findStorm(Weather &w) {
     if ((h.code >= 71 && h.code <= 77) || h.code == 85 || h.code == 86) s.snowCode = true;
     if (h.temp > -1000) { s.tempSum += h.temp; s.hours++; }
   }
+}
+
+// Air quality for today and tomorrow (Open-Meteo, free). Fills aqi[]; leaves aqCount 0 on failure.
+void fetchAirQuality() {
+  aqCount = 0;
+  WiFiClientSecure client;
+  client.setInsecure();  // fine for public data
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(8000);
+  String url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + String(config.latitude, 2) +
+               "&longitude=" + String(config.longitude, 2) +
+               "&hourly=us_aqi,us_aqi_pm2_5,us_aqi_ozone&timezone=auto&forecast_days=2";
+  if (!http.begin(client, url)) return;
+  if (http.GET() == 200) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getString())) {
+      JsonArray all = doc["hourly"]["us_aqi"], pm = doc["hourly"]["us_aqi_pm2_5"], o3 = doc["hourly"]["us_aqi_ozone"];
+      for (size_t i = 0; i < all.size() && aqCount < AQ_HOURS; i++, aqCount++) {
+        aqi[aqCount] = all[i] | -1;
+        aqiPm[aqCount] = pm[i] | -1;
+        aqiOzone[aqCount] = o3[i] | -1;
+      }
+    }
+  } else {
+    Serial.println("Air quality download failed");
+  }
+  http.end();
+}
+
+// "2026-12-24T18:00:00-05:00" -> "Thu 6 PM" (or "6:15 PM" today), using the forecast's dates
+String alertTime(const Weather &w, const char *iso) {
+  int y, mo, d, h, mi;
+  if (!iso || sscanf(iso, "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return "";
+  struct tm a = {}, b = {};
+  a.tm_year = y - 1900; a.tm_mon = mo - 1; a.tm_mday = d; a.tm_hour = 12; a.tm_isdst = -1;
+  b.tm_year = w.year - 1900; b.tm_mon = w.month - 1; b.tm_mday = w.day; b.tm_hour = 12; b.tm_isdst = -1;
+  int day = lround(difftime(mktime(&a), mktime(&b)) / 86400.0);
+  String clock = mi ? fmtClock(h, mi) : fmtHour(h);
+  return day == 0 ? clock : dayLabel(w, day, true) + " " + clock;
+}
+
+// Official NWS alerts for this point (api.weather.gov, free, US only). Keeps the event name and
+// times: "Winter Storm Warning from Thu 7 PM until Fri 6 AM". Only real, current alerts.
+void fetchNwsAlerts(const Weather &w) {
+  nwsCount = 0;
+  if (!w.ok) return;
+  WiFiClientSecure client;
+  client.setInsecure();  // fine for public data
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(8000);
+  http.useHTTP10(true);  // plain (not chunked) reply, so it can be read as a stream
+  String url = "https://api.weather.gov/alerts/active?status=actual&message_type=alert,update&point=" +
+               String(config.latitude, 4) + "," + String(config.longitude, 4);
+  if (!http.begin(client, url)) return;
+  http.setUserAgent("inkdisplay-epaper");  // the NWS asks every client to name itself
+  http.addHeader("Accept", "application/geo+json");
+  if (http.GET() == 200) {
+    JsonDocument filter;  // only keep these fields: alerts include long text we don't need
+    JsonObject f = filter["features"][0]["properties"].to<JsonObject>();
+    for (const char *k : {"event", "severity", "onset", "ends", "expires"}) f[k] = true;
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
+      static const char *order[] = {"Extreme", "Severe", "Moderate", "Minor", "Unknown"};
+      for (int level = 0; level < 5 && nwsCount < MAX_NWS; level++) {
+        for (JsonObject a : doc["features"].as<JsonArray>()) {
+          JsonObject p = a["properties"];
+          if (nwsCount >= MAX_NWS || strcmp(p["severity"] | "Unknown", order[level]) != 0) continue;
+          String text = p["event"] | "Weather alert";
+          const char *onset = p["onset"].as<const char *>();
+          const char *ends = p["ends"].as<const char *>();
+          if (!ends) ends = p["expires"].as<const char *>();
+          time_t start = parseTime(onset ? String(onset) : String(""));
+          time_t nowT = forecastTime(w, 0, w.hour) + w.minute * 60;
+          if (start && start > nowT) text += " from " + alertTime(w, onset);
+          String until = alertTime(w, ends);
+          if (until.length()) text += " until " + until;
+          nwsText[nwsCount++] = text;
+        }
+      }
+    }
+  } else {
+    Serial.println("NWS alerts download failed");
+  }
+  http.end();
 }
 
 struct tm gradDate() {
@@ -870,7 +982,7 @@ void drawRainCard(const Weather &w, const String &aiText) {
 
 // ---------- Alerts ----------
 // Something notable coming? Returns a short warning for the bottom banner, or "" if nothing.
-// Up to two, most important first.
+// Checked in this order, most important first; the banner shows the first two.
 const float ALERT_STORM_RAIN = 0.5, ALERT_STORM_SNOW = 1.0;  // a storm worth a warning, inches
 const float ALERT_HEAVY_RAIN = 1.0;   // inches in the next 24 hours
 const int ALERT_GUST = 40;            // mph in the next 12 hours
@@ -878,24 +990,36 @@ const int ALERT_COLD = 10, ALERT_HEAT = 95;  // feels-like, F, in the next 12 ho
 const int ALERT_VS_NORMAL = 12;       // degrees from the normal high for the date
 const int ALERT_TOMORROW_CHANGE = 15; // degrees between today's and tomorrow's high
 const float ALERT_SNOW_DAY = 2.0;     // inches overnight before a school day
+const int ALERT_CRASH = 20;           // degrees the temperature falls within 6 hours
+const int ALERT_DEW = 70;             // dew point at your run, F (muggy, hard to run)
+const int ALERT_UV = 8;               // UV index at your run
+const int ALERT_AQI = 101;            // US AQI: 101+ is unhealthy for sensitive groups (and runners)
 
 String timeLabel(const Weather &w, int day, int hour) {  // "10 AM", "Thu 10 AM"
   return day == 0 ? fmtHour(hour) : dayLabel(w, day, true) + " " + fmtHour(hour);
 }
 
-String findAlert(const Weather &w, const Summary &summary) {
+String findAlert(const Weather &w, const Summary &summary, const AlertContext &ctx) {
   if (!w.ok) return "";
   String out[2];
   int n = 0;
-  auto add = [&](const String &text) { if (n < 2) out[n++] = text; };
+  auto add = [&](const String &text) { if (n < 2 && text.length()) out[n++] = text; };
 
   int first = 0;  // first hour that hasn't finished yet
   while (first < hourCount && hours[first].day == 0 && hours[first].hour <= w.hour) first++;
+  const int minutes = w.hour * 60 + w.minute;
   bool weekendTomorrow = isWeekend((w.weekday + 1) % 7);
   const Storm &s = w.storm;
   int hoursAway = (s.startDay * 24 + s.startHour) - w.hour;
+  // Your next run: today's until it's over, then tomorrow's
+  int runDay = minutes < w.run[0].hour * 60 + w.run[0].minute + 120 ? 0 : 1;
+  const Run &run = w.run[runDay];
+  String runName = (runDay == 0 ? String("your ") : String("tomorrow's ")) + runTime(run) + " run";
 
-  // 1. Snow day: lots of snow tonight before a school day (shown from noon on)
+  // 1. Official National Weather Service warnings, watches and advisories
+  for (int i = 0; i < nwsCount; i++) add(nwsText[i]);
+
+  // 2. Snow day: lots of snow tonight before a school day (shown from noon on)
   if (!weekendTomorrow && w.hour >= 12) {
     float snow = 0;
     for (int i = first; i < hourCount; i++) {
@@ -906,7 +1030,7 @@ String findAlert(const Weather &w, const Summary &summary) {
     if (snow >= ALERT_SNOW_DAY) add("Possible snow day: about " + String(snow, 0) + " in of snow overnight");
   }
 
-  // 2. A real storm starting within 12 hours (or going on now)
+  // 3. A real storm starting within 12 hours (or going on now)
   bool stormAlert = s.found && hoursAway <= 12 &&
                     (s.rain >= ALERT_STORM_RAIN || s.snow >= ALERT_STORM_SNOW || s.thunder || s.ice ||
                      s.gust >= ALERT_GUST);
@@ -920,7 +1044,35 @@ String findAlert(const Weather &w, const Summary &summary) {
     add(text);
   }
 
-  // 3-5. The next 12 hours (24 for rain): heavy rain, high winds, extreme feels-like
+  // 4. Thunderstorms during your next run
+  if (run.thunderHour >= 0) add("Thunderstorms likely during " + runName + " (around " + fmtHour(run.thunderHour) + ")");
+
+  // 5. Black ice: wet, then freezing, in the next 18 hours
+  int wetUntil = -1, iceAt = -1, iceWet = -1;  // iceWet: the wet hour before that freeze
+  for (int i = first; i < hourCount && i < first + 18; i++) {
+    const Hour &h = hours[i];
+    if ((isWet(h) || h.amount >= 0.01) && h.temp > 32) wetUntil = i;
+    else if (wetUntil >= 0 && h.temp <= 32 && (iceAt < 0 || h.temp < hours[iceAt].temp)) { iceAt = i; iceWet = wetUntil; }
+  }
+  if (iceAt >= 0) {
+    add("Icy roads possible: wet until " + timeLabel(w, hours[iceWet].day, hours[iceWet].hour) + ", then " +
+        String(lroundf(hours[iceAt].temp)) + DEG + " by " + timeLabel(w, hours[iceAt].day, hours[iceAt].hour));
+  }
+
+  // 6. Temperature crash: 20 degrees or more within 6 hours, in the next 12
+  int crashFrom = -1, crashTo = -1;
+  float crash = 0;
+  for (int i = first; i < hourCount && i < first + 12; i++) {
+    for (int j = i + 1; j < hourCount && j <= i + 6; j++) {
+      if (hours[i].temp - hours[j].temp > crash) { crash = hours[i].temp - hours[j].temp; crashFrom = i; crashTo = j; }
+    }
+  }
+  if (crash >= ALERT_CRASH) {
+    add("Temperature crash: " + String(lroundf(hours[crashFrom].temp)) + DEG + " to " + String(lroundf(hours[crashTo].temp)) +
+        DEG + " by " + timeLabel(w, hours[crashTo].day, hours[crashTo].hour));
+  }
+
+  // 7-9. The next 12 hours (24 for rain): heavy rain, high winds, extreme feels-like
   float rain24 = 0;
   int gust = 0, gustAt = -1, coldAt = -1, hotAt = -1;
   float cold = 1000, hot = -1000;
@@ -945,8 +1097,50 @@ String findAlert(const Weather &w, const Summary &summary) {
         timeLabel(w, hours[hotAt].day, hours[hotAt].hour) + " (real temp " + String(lroundf(hours[hotAt].temp)) + DEG + ")");
   }
 
-  // 6. Far from normal for the date (today's high before 4:30 PM, tomorrow's after)
-  bool evening = w.hour * 60 + w.minute >= 16 * 60 + 30;
+  // 10. Unhealthy air in the next 12 hours (smoke/haze or ozone)
+  int worst = -1;
+  for (int i = first; i < aqCount && i < first + 12; i++) {
+    if (aqi[i] >= 0 && (worst < 0 || aqi[i] > aqi[worst])) worst = i;
+  }
+  if (worst >= 0 && aqi[worst] >= ALERT_AQI) {
+    String cause = aqiPm[worst] >= aqiOzone[worst] ? "smoke or haze" : "ozone";
+    add(String(aqi[worst] > 150 ? "Unhealthy air" : "Poor air for running") + ": AQI " + aqi[worst] +
+        " around " + timeLabel(w, hours[worst].day, hours[worst].hour) + " (" + cause + ")");
+  }
+
+  // 11. Dense fog in the next morning (5-10 AM): today's before 10 AM, else tomorrow's
+  int fogDay = w.hour < 10 ? 0 : 1, fogEnd = -1, fogHours = 0;
+  for (int i = first; i < hourCount; i++) {
+    const Hour &h = hours[i];
+    if (h.day > fogDay) break;
+    if (h.day == fogDay && h.hour >= 6 && h.hour <= 10 && (h.code == 45 || h.code == 48)) { fogHours++; fogEnd = h.hour; }
+  }
+  if (fogHours >= 2) add(String(fogDay == 0 ? "Dense fog" : "Dense fog tomorrow morning") + " until about " + fmtHour(fogEnd));
+
+  // 12-13. Muggy air or strong sun for your next run
+  if (run.dew != NO_DATA && run.dew >= ALERT_DEW) add("Very humid for " + runName + ": dew point " + String(run.dew) + DEG);
+  if (run.uv >= ALERT_UV) add("UV " + String(run.uv) + " at " + runName + ": wear sunscreen");
+
+  // 14. First freeze of the autumn tonight (Aug-Dec, from noon on)
+  if (!ctx.firstFreezeDone && w.month >= 8 && w.hour >= 12 && w.tonightLow != NO_DATA && w.tonightLow <= 32) {
+    add("First freeze of the season tonight: low " + String(w.tonightLow) + DEG);
+  }
+
+  // 15. Clocks change tonight (from noon the day before)
+  if (ctx.clockOk && w.hour >= 12) {
+    time_t now = time(nullptr);
+    struct tm a, b;
+    localtime_r(&now, &a);
+    time_t later = now + 18 * 3600;
+    localtime_r(&later, &b);
+    if (a.tm_isdst != b.tm_isdst) {
+      add(a.tm_isdst ? "Clocks go back an hour tonight at 2 AM: an extra hour of sleep"
+                     : "Clocks go forward an hour tonight at 2 AM: an hour less sleep");
+    }
+  }
+
+  // 16. Far from normal for the date (today's high before 4:30 PM, tomorrow's after)
+  bool evening = minutes >= 16 * 60 + 30;
   int high = evening ? w.tmrwHi : w.hi;
   if (summary.normalHigh != -999 && high != NO_DATA) {
     int diff = high - summary.normalHigh;
@@ -955,7 +1149,7 @@ String findAlert(const Weather &w, const Summary &summary) {
     if (diff >= ALERT_VS_NORMAL) add(when + " is much warmer than normal: high " + high + DEG + ", normal " + summary.normalHigh + DEG);
   }
 
-  // 7. A big change tomorrow (afternoon and evening)
+  // 17. A big change tomorrow (afternoon and evening)
   if (w.hour >= 12 && w.tmrwHi != NO_DATA) {
     int change = w.tmrwHi - w.hi;
     if (abs(change) >= ALERT_TOMORROW_CHANGE) {
@@ -963,7 +1157,7 @@ String findAlert(const Weather &w, const Summary &summary) {
     }
   }
 
-  // 8. Raining right now (if it isn't already covered by the storm warning)
+  // 18. Raining right now (if it isn't already covered by the storm warning)
   if (!stormAlert && first < hourCount && isWet(hours[first])) {
     int end = first;
     while (end + 1 < hourCount && isWet(hours[end + 1])) end++;
@@ -1106,6 +1300,8 @@ void setup() {
   checkForUpdate();  // restarts into the new firmware if there is one
   Weather w = fetchWeather();
   Summary summary = fetchSummary();
+  fetchAirQuality();
+  fetchNwsAlerts(w);
   WiFi.disconnect(true);
 
   // Backup: if the time servers failed, take today's date from the weather service
@@ -1126,8 +1322,32 @@ void setup() {
   // before noon, and after noon one of the news stories, a different one each refresh
   // The label pill beside it says which: "Note", "Today", or "News 2/3".
   // An alert replaces it for that refresh (and the news rotation waits).
-  String alert = findAlert(w, summary);
+  // First freeze: remember once it's been 32 or colder this autumn (the season starts in August)
+  AlertContext ctx;
+  ctx.clockOk = time(nullptr) > 1700000000;
+  if (w.ok) {
+    int season = w.month >= 8 ? w.year : w.year - 1;
+    Preferences prefs;
+    if (prefs.begin("grad", false)) {
+      if (w.temp <= 32 && prefs.getInt("freezeSeason", 0) != season) prefs.putInt("freezeSeason", season);
+      ctx.firstFreezeDone = prefs.getInt("freezeSeason", 0) == season;
+      prefs.end();
+    }
+  }
+  String alert = findAlert(w, summary, ctx);
   if (alert.length()) Serial.println("Alert: " + alert);
+  // One hour on, one hour off: a new alert shows straight away, the next refresh shows the usual
+  // text, then the alert again, and so on while it lasts. (The news only moves on when it's shown.)
+  {
+    Preferences prefs;
+    if (prefs.begin("grad", false)) {
+      bool shownLast = prefs.getBool("alertShown", false);
+      bool showNow = alert.length() && !shownLast;
+      if (showNow != shownLast) prefs.putBool("alertShown", showNow);
+      prefs.end();
+      if (!showNow) alert = "";
+    }
+  }
   String boxText = config.message, boxLabel = boxText.length() ? "Note" : "";
   if (!boxText.length() && haveTime) {
     char today[16];

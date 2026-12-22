@@ -28,7 +28,19 @@ The box at the bottom shows two lines from [summary.json](summary.json), with a 
 - The right-hand box shows the next rain or snow that touches 5 AM-8 PM in the next 7 days, from when it starts to when it stops (dry gaps up to 3 hours count as the same storm), with its length, amount and chance from Open-Meteo, plus a short AI description from `summary.json` when it's about the same storm. An hour counts as wet if measurable precipitation has at least a 30% chance, or the chance is 70%+. The same rules are in the sketch and the script; keep them alike.
 - The weather card shows the real temperature big, with "Feels like" under it. After 4:30 PM its bottom line is tonight's low instead of today's high/low.
 - Its right column follows the time of day: before noon, the rest of today every 2 hours; after noon, tomorrow at 7 AM, 2 PM and 5 PM plus your run (2:30 PM on school days, 9 AM when tomorrow is a weekend day; set in `grad_display.ino`).
-- **Alert banner:** when something notable is coming, the bottom strip turns black with a warning instead of the news or summary. The board checks every refresh, using the live forecast: a real storm within 12 hours (0.5 in of rain, 1 in of snow, thunder, ice or 40 mph gusts), 1 in of rain in 24 hours, gusts of 40 mph, feels-like of 10F or less or 95F or more, a high 12 degrees from normal for the date, tomorrow 15 degrees warmer or colder, 2 in of snow overnight before a school day ("possible snow day"), or rain falling right now. Thresholds are the `ALERT_*` numbers in `grad_display.ino`.
+- **Alert banner:** when something notable is coming, the bottom strip turns black with a warning, one hour on and one hour off (the usual summary or news in between). The board checks every refresh, most important first, and shows up to two:
+  official National Weather Service warnings, watches and advisories for this spot (api.weather.gov);
+  2 in of snow overnight before a school day ("possible snow day");
+  a real storm within 12 hours (0.5 in of rain, 1 in of snow, thunder, ice or 40 mph gusts);
+  thunderstorms during your next run;
+  icy roads (wet, then 32F or colder, within 18 hours);
+  a temperature crash of 20 degrees within 6 hours;
+  1 in of rain in 24 hours; gusts of 40 mph; feels-like of 10F or less or 95F or more;
+  unhealthy air (US AQI 101+, smoke/haze or ozone, from Open-Meteo's air-quality data);
+  dense fog in the morning; dew point 70F+ or UV 8+ at your run;
+  the first freeze of the autumn; clocks changing tonight;
+  a high 12 degrees from normal for the date; tomorrow 15 degrees warmer or colder; rain falling right now.
+  Thresholds are the `ALERT_*` numbers in `grad_display.ino`.
 - The normal high and low for the date (10-year average from Open-Meteo's history) are worked out by the summary script and saved in `summary.json` as `normals`.
 - It uses Open-Meteo for the forecast, NPR and BBC headlines for news, and Claude Haiku (`claude-haiku-5-5`, the cheapest model, with thinking on) to write the text.
 - It needs a repository secret named `ANTHROPIC_API_KEY`. API use is billed to your Claude Console account, separately from any claude.ai plan.
