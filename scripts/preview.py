@@ -5,6 +5,7 @@ the drawing code in grad_display.ino: if you change one, change the other.
 Usage: python scripts/preview.py [out.png] [--hour H] [--dry]   (needs Pillow)
   --hour H  pretend it's H o'clock (0-23), e.g. 9 for the morning text
   --dry     pretend there's no rain or snow coming
+  --stale T show the "weather update failed" line, with T as when the saved forecast is from
   --alert T show the alert banner with text T (the board works out its own alerts)
 """
 
@@ -398,6 +399,8 @@ def rain_card(w, ai_text):
     S.set_color(BLACK)
     length = (s["end_day"] * 24 + s["end_hour"]) - (s["start_day"] * 24 + s["start_hour"])
     facts = f"{length} {'hour' if length == 1 else 'hours'}, {s['amount'] or 'light amounts'}, {s['chance']}% chance"
+    S.set_font("InterSmallBold")
+    if S.width(facts) > max_w: facts = facts.replace("% chance", "%")
     S.set_font("InterBodyBold")
     draw_left(facts, x, FACTS_Y, max_w, "InterBodyBold" if S.width(facts) <= max_w else "InterSmallBold")
     font, lines = wrap_fitted(ai_text, max_w, "InterBody", 4, "InterSmall", 5)
@@ -456,20 +459,23 @@ def weather_from_forecast(cfg, hour_override):
 
 
 BANNER_Y = 209
+NOTICE_Y = 267
 
 
-def alert_banner(alert):
-    S.fill_round_rect(20, BANNER_Y, 752, 272 - BANNER_Y - 2, 10, BLACK)
-    ix, iy = 34, BANNER_Y + 12
+def alert_banner(alert, compact=False):
+    h = 41 if compact else 272 - BANNER_Y - 2
+    S.fill_round_rect(20, BANNER_Y, 752, h, 10, BLACK)
+    ix, iy = 34, BANNER_Y + (7 if compact else 12)
     S.tri((ix + 14, iy), (ix, iy + 26), (ix + 28, iy + 26), WHITE)
     S.fill_rect(ix + 12, iy + 8, 4, 10, BLACK); S.fill_rect(ix + 12, iy + 20, 4, 3, BLACK)
     x = 76; max_w = 772 - 14 - x
-    font, lines = wrap_fitted(alert, max_w, "InterBodyBold", 2, "InterSmallBold", 2)
+    font, lines = wrap_fitted(alert, max_w, "InterBodyBold", 1 if compact else 2, "InterSmallBold", 2)
     S.set_color(WHITE)
-    if not lines[1]:
-        draw_left(lines[0], x, BANNER_Y + 38, max_w, font)
+    if len(lines) < 2 or not lines[1]:
+        draw_left(lines[0], x, BANNER_Y + (27 if compact else 38), max_w, font)
     else:
-        draw_left(lines[0], x, BANNER_Y + 26, max_w, font); draw_left(lines[1], x, BANNER_Y + 52, max_w, font)
+        draw_left(lines[0], x, BANNER_Y + (17 if compact else 26), max_w, font)
+        draw_left(lines[1], x, BANNER_Y + (35 if compact else 52), max_w, font)
     S.set_color(BLACK)
 
 
@@ -499,9 +505,12 @@ def main():
     weather_card(w)
     rain_card(w, (summary.get("storm") or {}).get("text", ""))
 
+    stale = args[args.index("--stale") + 1] if "--stale" in args else ""
+    if stale: draw_left(f"Weather update failed. Showing the forecast from {stale}.", 20, NOTICE_Y, 752, "InterSmallBold")
+    up = 4 if stale else 0
     alert = args[args.index("--alert") + 1] if "--alert" in args else ""
     if alert:
-        alert_banner(alert)
+        alert_banner(alert, bool(stale))
         S.img.convert("1", dither=Image.NONE).save(out)
         print("Saved", out)
         return
@@ -509,12 +518,12 @@ def main():
     else: label, text = "News 1/3", summary["news"][0]
     S.set_font("InterSmallBold")
     pw = S.width(label) + 20
-    S.fill_round_rect(20, PILL_Y, pw, PILL_H, PILL_H // 2, BLACK)
-    S.set_color(WHITE); draw_centered(label, 20 + pw // 2, PILL_TEXT_Y); S.set_color(BLACK)
+    S.fill_round_rect(20, PILL_Y - up, pw, PILL_H, PILL_H // 2, BLACK)
+    S.set_color(WHITE); draw_centered(label, 20 + pw // 2, PILL_TEXT_Y - up); S.set_color(BLACK)
     tx = 20 + pw + 12
-    font, lines = wrap_fitted(text, 772 - tx, "InterBody", 2, "InterSmall", 2)
-    draw_left(lines[0], tx, TEXT1_Y, 772 - tx, font)
-    draw_left(lines[1], tx, TEXT2_Y, 772 - tx, font)
+    font, lines = wrap_fitted(text, 772 - tx, "InterSmall" if stale else "InterBody", 2, "InterSmall", 2)
+    draw_left(lines[0], tx, 227 if stale else TEXT1_Y, 772 - tx, font)
+    draw_left(lines[1], tx, 246 if stale else TEXT2_Y, 772 - tx, font)
 
     S.img.convert("1", dither=Image.NONE).save(out)
     print("Saved", out)

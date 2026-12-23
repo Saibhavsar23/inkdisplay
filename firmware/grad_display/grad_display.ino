@@ -8,6 +8,7 @@
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <SPI.h>
 #include <GxEPD2_BW.h>
 #include "fonts.h"  // Inter, made by scripts/make_fonts.py
@@ -106,6 +107,9 @@ struct Weather {
   int weekday = 0;                        // today, 0 = Sunday
   // Local date and time as reported by the weather API (a backup for the time servers)
   int year = 0, month = 0, day = 0, hour = 12, minute = 0;
+  int daysAhead = 0;    // how many days the forecast covers, today included (7 when fresh)
+  bool stale = false;   // the download failed, so this comes from the last forecast saved on the board
+  String savedAt;       // when that one was downloaded: "9:00 PM" or "Mon 9:00 PM"
 };
 
 // Facts about this board that the alerts need, beyond the forecast
@@ -170,11 +174,63 @@ bool syncTime(struct tm &out) {
   return false;
 }
 
-Weather fetchWeather() {
+// The last good forecast, kept in the board's flash for when the weather service can't be reached
+const char* const FORECAST_FILE = "/forecast.json";
+const char* const FORECAST_TEMP = "/forecast.tmp";
+
+// Read a forecast into w. For a saved one, pass the real clock in `now`: the numbers for "now",
+// "today" and "tomorrow" are then looked up for the current day and hour, not the day it was saved.
+bool parseForecast(const String &json, Weather &w, const struct tm *now) {
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, json);
+  if (err) {
+    Serial.printf("Forecast unreadable (%s, %u bytes)\n", err.c_str(), json.length());
+    return false;
+  }
+  // Must be complete: at least a day of hours, and a current temperature
+  if (doc["hourly"]["time"].size() < 24 || doc["hourly"]["temperature_2m"].size() < 24 ||
+      !doc["current"]["temperature_2m"].is<float>()) {
+    Serial.println("Forecast incomplete");
+    return false;
+  }
+  if (now && (fabsf((doc["latitude"] | 999.0f) - config.latitude) > 0.3 ||
+              fabsf((doc["longitude"] | 999.0f) - config.longitude) > 0.3)) {
+    Serial.println("Saved forecast is for another place");  // the location changed in config.json
+    return false;
+  }
+  w = Weather();
+  w.temp = lroundf(doc["current"]["temperature_2m"].as<float>());
+  w.feels = lroundf(doc["current"]["apparent_temperature"] | (float)w.temp);
+  w.code = doc["current"]["weather_code"].as<int>();
+  w.isDay = (doc["current"]["is_day"] | 1) == 1;
+  // Local date like "2026-12-19T23:00" - used as a backup if time servers fail
+  const char* ts = doc["current"]["time"] | "";
+  if (sscanf(ts, "%d-%d-%dT%d:%d", &w.year, &w.month, &w.day, &w.hour, &w.minute) != 5) return false;
+  if (now) {
+    w.year = now->tm_year + 1900; w.month = now->tm_mon + 1; w.day = now->tm_mday;
+    w.hour = now->tm_hour; w.minute = now->tm_min;
+  }
+  struct tm d = {};
+  d.tm_year = w.year - 1900; d.tm_mon = w.month - 1; d.tm_mday = w.day; d.tm_hour = 12;
+  mktime(&d);
+  w.weekday = d.tm_wday;  // before readHourly: it needs the weekday for weekend run times
+  readHourly(doc["hourly"], w);
+  if (now) {  // the saved "current" reading is old: use what it forecast for this hour
+    const Hour *h = findHour(0, w.hour);
+    if (!h || h->temp <= -1000) return false;  // too old: it doesn't reach today
+    w.temp = lroundf(h->temp);
+    w.feels = lroundf(h->feels);
+    w.code = h->code;
+    w.isDay = h->isDay;
+  }
+  w.ok = true;
+  return true;
+}
+
+// Download the forecast, trying up to 3 times. If that fails, use the last good one saved on the
+// board (w.stale), so the screen keeps its weather instead of going blank.
+Weather fetchWeather(bool haveTime, const struct tm &now) {
   Weather w;
-  WiFiClientSecure client;
-  client.setInsecure();  // fine for public weather data
-  HTTPClient http;
   String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(config.latitude, 2) +
                "&longitude=" + String(config.longitude, 2) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day"
@@ -182,26 +238,46 @@ Weather fetchWeather() {
                "showers,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,dew_point_2m,uv_index,is_day"
                "&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto"
                "&forecast_days=" + String(FORECAST_DAYS);
-  if (!http.begin(client, url)) return w;
-  if (http.GET() == 200) {
-    JsonDocument doc;
-    if (!deserializeJson(doc, http.getString())) {
-      w.temp = lroundf(doc["current"]["temperature_2m"].as<float>());
-      w.feels = lroundf(doc["current"]["apparent_temperature"] | (float)w.temp);
-      w.code = doc["current"]["weather_code"].as<int>();
-      w.isDay = (doc["current"]["is_day"] | 1) == 1;
-      // Local date like "2026-12-19T23:00" - used as a backup if time servers fail
-      const char* ts = doc["current"]["time"] | "";
-      sscanf(ts, "%d-%d-%dT%d:%d", &w.year, &w.month, &w.day, &w.hour, &w.minute);
-      struct tm d = {};
-      d.tm_year = w.year - 1900; d.tm_mon = w.month - 1; d.tm_mday = w.day; d.tm_hour = 12;
-      mktime(&d);
-      w.weekday = d.tm_wday;  // before readHourly: it needs the weekday for weekend run times
-      readHourly(doc["hourly"], w);
-      w.ok = true;
+  bool storage = LittleFS.begin(true);  // true: set it up the first time
+  if (!storage) Serial.println("Storage unavailable: can't save the forecast");
+
+  for (int attempt = 1; attempt <= 3; attempt++) {
+    WiFiClientSecure client;
+    client.setInsecure();  // fine for public weather data
+    HTTPClient http;
+    http.setConnectTimeout(10000);
+    http.setTimeout(15000);
+    int status = http.begin(client, url) ? http.GET() : 0;
+    String json = status == 200 ? http.getString() : String("");
+    http.end();
+    if (status == 200 && parseForecast(json, w, nullptr)) {
+      if (storage) {  // write a new file, then swap it in, so a power cut can't leave half a forecast
+        File f = LittleFS.open(FORECAST_TEMP, "w");
+        bool written = f && f.print(json) == json.length();
+        if (f) f.close();
+        if (!written || !LittleFS.rename(FORECAST_TEMP, FORECAST_FILE)) Serial.println("Couldn't save the forecast");
+      }
+      return w;
     }
+    Serial.printf("Weather download failed, try %d of 3 (status %d)\n", attempt, status);
+    if (attempt < 3) delay(attempt * 5000);
   }
-  http.end();
+
+  w = Weather();
+  w.stale = true;
+  if (!storage || !LittleFS.exists(FORECAST_FILE)) return w;
+  File f = LittleFS.open(FORECAST_FILE, "r");
+  String json = f ? f.readString() : String("");
+  if (f) f.close();
+  if (!parseForecast(json, w, haveTime ? &now : nullptr)) w = Weather();
+  w.stale = true;
+  if (!w.ok) return w;
+  // When it was saved: its own "current" time
+  JsonDocument filter, doc;
+  filter["current"]["time"] = true;
+  deserializeJson(doc, json, DeserializationOption::Filter(filter));
+  w.savedAt = clockLabel(doc["current"]["time"] | "", haveTime, now);
+  Serial.println("Using the saved forecast from " + w.savedAt);
   return w;
 }
 
@@ -217,10 +293,17 @@ void readHourly(JsonObject hourly, Weather &w) {
   String date;
   int day = -1;
   hourCount = 0;
-  forecastStart = time[0] | "";
+  forecastStart = "";
+  char today[11];
+  snprintf(today, sizeof(today), "%04d-%02d-%02d", w.year, w.month, w.day);
   for (size_t i = 0; i < time.size(); i++) {
     String ts = time[i] | "";
     if (ts.length() < 13) continue;
+    if (strcmp(ts.substring(0, 10).c_str(), today) < 0) continue;  // a saved forecast: days already over
+    if (!forecastStart.length()) {
+      if (ts.substring(0, 10) != today) return;  // doesn't cover today at all
+      forecastStart = ts;
+    }
     if (ts.substring(0, 10) != date) { date = ts.substring(0, 10); day++; }
     if (day >= FORECAST_DAYS) break;
     Hour &h = hours[hourCount++];
@@ -245,6 +328,7 @@ void readHourly(JsonObject hourly, Weather &w) {
     }
     if (h.temp > -1000 && day == 1) tmrwHiT = max(tmrwHiT, h.temp);
   }
+  w.daysAhead = hourCount ? hours[hourCount - 1].day + 1 : 0;
   if (hiT > -1000) { w.hi = lroundf(hiT); w.lo = lroundf(loT); }
   if (tmrwHiT > -1000) w.tmrwHi = lroundf(tmrwHiT);
   for (int d = 0; d < 2; d++) w.run[d] = runFor(d, isWeekend((w.weekday + d) % 7));
@@ -571,18 +655,16 @@ String fmtClock(int h, int m) {
   return out;
 }
 
-// summary.json's "generated" time ("2026-12-20T17:07-05:00", local) as "5:07 PM",
-// or "Sat 5:07 PM" if it wasn't today
-String aiTimeLabel(const Summary &s, bool haveTime, struct tm now) {
+// "2026-12-20T17:07..." (local) as "5:07 PM", or "Sat 5:07 PM" if it wasn't today
+String clockLabel(const String &iso, bool haveTime, const struct tm &now) {
   int y, mo, d, h, mi;
-  if (sscanf(s.generated.c_str(), "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return "";
+  if (sscanf(iso.c_str(), "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return "";
   String out = fmtClock(h, mi);
   if (haveTime && (y != now.tm_year + 1900 || mo != now.tm_mon + 1 || d != now.tm_mday)) {
     struct tm t = {};
     t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d; t.tm_hour = 12;
     mktime(&t);
-    static const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    out = String(days[t.tm_wday]) + " " + out;
+    out = String(dayName(t.tm_wday, true)) + " " + out;
   }
   return out;
 }
@@ -689,6 +771,7 @@ const int BAND_H = 32, HEAD_Y = 69, FACTS_Y = 102;
 const int AI_BIG_Y = 127, LINE_BIG = 23, AI_SMALL_Y = 125, LINE_SMALL = 18;  // 4 big or 5 small lines
 const int PILL_Y = 213, PILL_H = 26, PILL_TEXT_Y = 232, TEXT1_Y = 234, TEXT2_Y = 262;
 const int BANNER_Y = 209;  // top of the black alert banner
+const int NOTICE_Y = 267;  // "Weather update failed...", only when it did
 const int WEA_X = 20, WEA_W = 334;   // weather
 const int RAIN_X = 364, RAIN_W = 408;  // rain/snow (scripts/gfxfont.py STORM uses its inner width)
 const int PAD = 14;                  // space inside a card
@@ -996,9 +1079,11 @@ void drawRainCard(const Weather &w, const String &aiText) {
     display.setFont(BODY_B);
     if (!w.ok) { drawCentered("No forecast", cx, 130); return; }
     drawSun(cx, 112, 12);
-    drawCentered("Dry all week", cx, 164);
+    bool week = w.daysAhead >= FORECAST_DAYS;  // a saved forecast may not reach a whole week
+    drawCentered(week ? "Dry all week" : "Dry for now", cx, 164);
     display.setFont(SMALL);
-    drawCentered("No rain or snow in the next 7 days", cx, 188);
+    drawCentered(w.daysAhead > 1 ? "No rain or snow in the next " + String(w.daysAhead) + " days"
+                                 : String("No rain or snow today"), cx, 188);
     return;
   }
 
@@ -1022,6 +1107,8 @@ void drawRainCard(const Weather &w, const String &aiText) {
   String amount = precipAmount(s);
   String facts = String(length) + (length == 1 ? " hour, " : " hours, ") +
                  (amount.length() ? amount : String("light amounts")) + ", " + s.chance + "% chance";
+  display.setFont(SMALL_B);
+  if (textWidth(facts) > maxW) facts.replace("% chance", "%");  // rain + snow: a long line
   display.setFont(BODY_B);
   drawLeft(facts, x, FACTS_Y, maxW, textWidth(facts) <= maxW ? BODY_B : SMALL_B);
 
@@ -1232,24 +1319,26 @@ String findAlert(const Weather &w, const Summary &summary, const AlertContext &c
   return n == 1 ? out[0] : out[0] + ". " + out[1];
 }
 
-// Bottom banner, white on black, with a warning sign
-void drawAlertBanner(const String &alert) {
-  display.fillRoundRect(20, BANNER_Y, 752, 272 - BANNER_Y - 2, 10, GxEPD_BLACK);
+// Bottom banner, white on black, with a warning sign. `compact` leaves room for the notice line.
+void drawAlertBanner(const String &alert, bool compact) {
+  const int h = compact ? 41 : 272 - BANNER_Y - 2;
+  display.fillRoundRect(20, BANNER_Y, 752, h, 10, GxEPD_BLACK);
   // Warning sign: a white triangle with a black "!"
-  const int ix = 34, iy = BANNER_Y + 12;
+  const int ix = 34, iy = BANNER_Y + (compact ? 7 : 12);
   display.fillTriangle(ix + 14, iy, ix, iy + 26, ix + 28, iy + 26, GxEPD_WHITE);
   display.fillRect(ix + 12, iy + 8, 4, 10, GxEPD_BLACK);
   display.fillRect(ix + 12, iy + 20, 4, 3, GxEPD_BLACK);
   const int x = 76, maxW = 772 - 14 - x;
   String lines[2];
-  const GFXfont *font = wrapFitted(alert, maxW, lines, BODY_B, 2, SMALL_B, 2);
+  const GFXfont *font = wrapFitted(alert, maxW, lines, BODY_B, compact ? 1 : 2, SMALL_B, 2);
   display.setTextColor(GxEPD_WHITE);
   // One line: centre it in the banner. Two: the usual two baselines.
+  if (font == BODY_B && compact) lines[1] = "";
   if (!lines[1].length()) {
-    drawLeft(lines[0], x, BANNER_Y + 38, maxW, font);
+    drawLeft(lines[0], x, BANNER_Y + (compact ? 27 : 38), maxW, font);
   } else {
-    drawLeft(lines[0], x, BANNER_Y + 26, maxW, font);
-    drawLeft(lines[1], x, BANNER_Y + 52, maxW, font);
+    drawLeft(lines[0], x, BANNER_Y + (compact ? 17 : 26), maxW, font);
+    drawLeft(lines[1], x, BANNER_Y + (compact ? 35 : 52), maxW, font);
   }
   display.setTextColor(GxEPD_BLACK);
 }
@@ -1257,6 +1346,14 @@ void drawAlertBanner(const String &alert) {
 void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &boxLabel,
                 const String &boxText, const String &stormText, const String &aiTime,
                 const String &alert) {
+  // If the weather couldn't be updated: a line at the very bottom saying so and how old it is.
+  // Everything else at the bottom moves up a little to make room.
+  String notice;
+  if (w.stale) {
+    notice = !w.ok ? String("Weather update failed. Trying again next hour.")
+           : "Weather update failed. Showing the forecast from " + (w.savedAt.length() ? w.savedAt : String("earlier")) + ".";
+  }
+  const bool compact = notice.length();
   display.setRotation(0);  // 792 wide x 272 tall. Use 2 to flip 180 degrees.
   display.setTextWrap(false);
   display.setFullWindow();
@@ -1291,26 +1388,34 @@ void drawScreen(bool haveTime, struct tm now, const Weather &w, const String &bo
     drawWeatherCard(w);
     drawRainCard(w, stormText);
 
+    if (compact) drawLeft(notice, 20, NOTICE_Y, 752, SMALL_B);
+
     // Bottom: an alert banner if something notable is coming. Otherwise a black label pill
     // ("News 2/3", "Today"), then two lines in the biggest font that fits.
     if (alert.length()) {
-      drawAlertBanner(alert);
+      drawAlertBanner(alert, compact);
       continue;
     }
     int textX = 20;
     if (boxLabel.length()) {
       display.setFont(SMALL_B);
       int pw = textWidth(boxLabel) + 20;
-      display.fillRoundRect(20, PILL_Y, pw, PILL_H, PILL_H / 2, GxEPD_BLACK);
+      display.fillRoundRect(20, PILL_Y - (compact ? 4 : 0), pw, PILL_H, PILL_H / 2, GxEPD_BLACK);
       display.setTextColor(GxEPD_WHITE);
-      drawCentered(boxLabel, 20 + pw / 2, PILL_TEXT_Y);
+      drawCentered(boxLabel, 20 + pw / 2, PILL_TEXT_Y - (compact ? 4 : 0));
       display.setTextColor(GxEPD_BLACK);
       textX = 20 + pw + 12;
     }
     String lines[2];
-    const GFXfont *font = wrapFitted(boxText, 772 - textX, lines, BODY, 2, SMALL, 2);
-    drawLeft(lines[0], textX, TEXT1_Y, 772 - textX, font);
-    drawLeft(lines[1], textX, TEXT2_Y, 772 - textX, font);
+    const GFXfont *font = compact ? SMALL : BODY;  // compact: always the small font, 2 lines
+    if (compact) {
+      display.setFont(SMALL);
+      wrapLines(boxText, 772 - textX, lines, 2);
+    } else {
+      font = wrapFitted(boxText, 772 - textX, lines, BODY, 2, SMALL, 2);
+    }
+    drawLeft(lines[0], textX, compact ? 227 : TEXT1_Y, 772 - textX, font);
+    drawLeft(lines[1], textX, compact ? 246 : TEXT2_Y, 772 - textX, font);
   } while (display.nextPage());
 }
 
@@ -1361,7 +1466,7 @@ void setup() {
   struct tm now = {};
   bool haveTime = syncTime(now);
   checkForUpdate();  // restarts into the new firmware if there is one
-  Weather w = fetchWeather();
+  Weather w = fetchWeather(haveTime, now);
   Summary summary = fetchSummary();
   fetchAirQuality();
   fetchNwsAlerts(w);
@@ -1425,7 +1530,7 @@ void setup() {
   display.init(115200);
 
   drawScreen(haveTime, now, w, boxLabel, boxText, stormTextFor(w, summary),
-             aiTimeLabel(summary, haveTime, now), alert);
+             clockLabel(summary.generated, haveTime, now), alert);
   display.hibernate();
   esp_ota_mark_app_valid_cancel_rollback();  // got this far, so keep this firmware
   sleepUntilNextRefresh();

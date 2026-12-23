@@ -19,6 +19,8 @@ Edit `config.json` on the `main` branch. It applies at the next wake (GitHub cac
 
 A missing or invalid value keeps the previous one. If the download fails, the board uses the last good copy saved in flash.
 
+If the weather download fails, the board tries 3 times, then uses the last good forecast (saved in flash after every download), looking up the current hour in it. The bottom line then says "Weather update failed. Showing the forecast from 9:00 PM." It only says "Weather unavailable" if there's no saved forecast, or it's too old to cover today.
+
 ## AI text box
 
 The box at the bottom shows two lines from [summary.json](summary.json), with a label pill: "Today" (weather and run outlook) before noon, "News 1/3" etc. after noon, "Note" for your config message. The top right shows when the screen refreshed and when the AI summary was written.
@@ -69,7 +71,7 @@ Board options are in `firmware/grad_display/sketch.yaml`. Built with ESP32 core 
 
 ## Look and fonts
 
-- `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain, `--alert "text"` for the banner). It copies the layout numbers in `grad_display.ino`: change both together.
+- `python scripts/preview.py` draws `preview.png`: the screen as it would look now, with today's forecast and `summary.json` (`--hour 9` for the morning, `--dry` for no rain, `--alert "text"` for the banner, `--stale "9:00 PM"` for a failed weather update). It copies the layout numbers in `grad_display.ino`: change both together.
 - AI text never gets cut off: `scripts/gfxfont.py` measures it with the display's own fonts before it's saved, and asks for a shorter version if it won't fit. The board then uses the bigger font when the text fits, else the smaller one.
 - The text uses Inter (SIL Open Font License, [fonts/OFL.txt](fonts/OFL.txt)), converted to display fonts in `firmware/grad_display/fonts.h` by `python scripts/make_fonts.py path/to/Inter.ttf`. Both scripts need Pillow.
 
