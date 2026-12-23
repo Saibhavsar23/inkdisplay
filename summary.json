@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-23",
-  "generated": "2026-12-23T02:05-05:00",
+  "generated": "2026-12-23T14:05-05:00",
   "morning": "Drizzle, high 58F (feels 54F), above normal. Run 2:30-4:30: 57F (feels 52F), wind 15 mph; wear light top.",
   "news": [
-    "Trump administration agreed to sell historic Red Cross headquarters in Washington to his library foundation.",
-    "CDC released a measles response plan focused on preparedness, vaccination and tracking outbreaks abroad.",
-    "Trump says he and Israel's Eisenkot have no immediate plan for new military action against Iran."
+    "Blizzards, a deadly Texas tornado and East Coast rain are complicating Christmas holiday travel.",
+    "High costs mean fewer people are signing up on HealthCare.gov for 2027 plans during open enrollment.",
+    "Trump confirmed a deal to sell a historic property near the White House to his library foundation for $25m."
   ],
-  "afternoon": "Trump administration agreed to sell historic Red Cross headquarters in Washington to his library foundation.",
+  "afternoon": "Blizzards, a deadly Texas tornado and East Coast rain are complicating Christmas holiday travel.",
   "storm": {
-    "start": "2026-12-23T22:00",
+    "start": "2026-12-24T00:00",
     "end": "2026-12-25T07:00",
-    "text": "Rain builds Thu AM, peaks Thu 11a at 0.65 in/hr, gusts 54 mph Thu 9a. Eases Thu PM, cools to 45F Fri. Snow Fri 2a-5a (feels 25F)."
+    "text": "Rain builds Thu 3a-7a, gusts 55 Thu 8a. Lull Thu 4p-8p. Heaviest Thu 8p-9p, then cools Fri. Rain/snow mix Fri 4a, no snow."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
   "morning_date": "2026-12-23",
-  "news_generated": "2026-12-23T02:00"
+  "news_generated": "2026-12-23T14:00"
 }
