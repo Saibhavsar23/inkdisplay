@@ -1,23 +1,23 @@
 {
   "version": 1,
-  "date": "2026-12-22",
-  "generated": "2026-12-22T20:05-05:00",
-  "morning": "Overcast, high 46F (feels 40F), above normal. Run 2:30-4:30: 44-46F (feels 37-39F); tights, long sleeve, gloves.",
+  "date": "2026-12-23",
+  "generated": "2026-12-23T02:05-05:00",
+  "morning": "Drizzle, high 58F (feels 54F), above normal. Run 2:30-4:30: 57F (feels 52F), wind 15 mph; wear light top.",
   "news": [
-    "Trump confirms a deal to sell historic property near the White House to his library foundation for $25m.",
-    "CDC releases a measles-response plan focused on preparedness, vaccination and tracking outbreaks abroad.",
-    "The 119th Congress ends, falling short of expectations; Trump wants to widen a federal childcare program."
+    "Trump administration agreed to sell historic Red Cross headquarters in Washington to his library foundation.",
+    "CDC released a measles response plan focused on preparedness, vaccination and tracking outbreaks abroad.",
+    "Trump says he and Israel's Eisenkot have no immediate plan for new military action against Iran."
   ],
-  "afternoon": "Trump confirms a deal to sell historic property near the White House to his library foundation for $25m.",
+  "afternoon": "Trump administration agreed to sell historic Red Cross headquarters in Washington to his library foundation.",
   "storm": {
-    "start": "2026-12-24T00:00",
+    "start": "2026-12-23T22:00",
     "end": "2026-12-25T07:00",
-    "text": "Starts drizzly Thu, builds, peak Thu 10a, gusts to 49 mph Thu 5a. Eases Thu afternoon, cools Thu night. Snow Fri 2a-7a, feels 24F low."
+    "text": "Rain builds Thu AM, peaks Thu 11a at 0.65 in/hr, gusts 54 mph Thu 9a. Eases Thu PM, cools to 45F Fri. Snow Fri 2a-5a (feels 25F)."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
-  "morning_date": "2026-12-22",
-  "news_generated": "2026-12-22T20:00"
+  "morning_date": "2026-12-23",
+  "news_generated": "2026-12-23T02:00"
 }
