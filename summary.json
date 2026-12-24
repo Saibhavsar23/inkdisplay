@@ -1,23 +1,23 @@
 {
   "version": 1,
-  "date": "2026-12-23",
-  "generated": "2026-12-23T20:05-05:00",
-  "morning": "Drizzle, high 58F (feels 54F), above normal. Run 2:30-4:30: 57F (feels 52F), wind 15 mph; wear light top.",
+  "date": "2026-12-24",
+  "generated": "2026-12-24T02:05-05:00",
+  "morning": "Rain today, 65F (feels 66F), well above normal 41F. Run 2:30-4:30: drizzle, 64F (feels 62F); shorts, rain shell.",
   "news": [
-    "More than 7,000 flights were delayed nationwide by late Wednesday as snow and rain disrupt Christmas travel.",
-    "Trump confirmed a deal to sell a historic property near the White House to his library foundation for $25m.",
-    "Senate Democrats asked a watchdog to review the integrity of US jobs numbers and census data."
+    "The U.S. and China agreed to extend their trade truce for six months, until July, keeping tariff rates low.",
+    "Snow and heavy rain had delayed more than 7,000 flights nationwide by Wednesday afternoon.",
+    "Fewer people are signing up on HealthCare.gov for 2027 plans because of high costs."
   ],
-  "afternoon": "More than 7,000 flights were delayed nationwide by late Wednesday as snow and rain disrupt Christmas travel.",
+  "afternoon": "The U.S. and China agreed to extend their trade truce for six months, until July, keeping tariff rates low.",
   "storm": {
-    "start": "2026-12-24T00:00",
-    "end": "2026-12-25T07:00",
-    "text": "Heaviest Thu 7a, gusts 62 mph Thu 8a. Rain eases then rebuilds Thu 11a-1p, tapers Thu 3p-8p. Snow Fri 3a-6a, then drizzle to 7a."
+    "start": "2026-12-24T02:00",
+    "end": "2026-12-25T06:00",
+    "text": "Builds Thu 2a-10a, gusts 52 mph Thu 5a; peak Thu 10a at 0.62 in/hr. Eases Thu 1p, rain returns Thu 8p. Snow Fri 3a-6a, up to 0.3 in."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
-  "morning_date": "2026-12-23",
-  "news_generated": "2026-12-23T20:00"
+  "morning_date": "2026-12-24",
+  "news_generated": "2026-12-24T02:00"
 }
