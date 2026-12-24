@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-24",
-  "generated": "2026-12-24T02:05-05:00",
+  "generated": "2026-12-24T14:05-05:00",
   "morning": "Rain today, 65F (feels 66F), well above normal 41F. Run 2:30-4:30: drizzle, 64F (feels 62F); shorts, rain shell.",
   "news": [
-    "The U.S. and China agreed to extend their trade truce for six months, until July, keeping tariff rates low.",
-    "Snow and heavy rain had delayed more than 7,000 flights nationwide by Wednesday afternoon.",
-    "Fewer people are signing up on HealthCare.gov for 2027 plans because of high costs."
+    "Thousands of flights have been delayed after a powerful winter storm arrived on the East Coast.",
+    "US and China agree to extend trade truce by six months. Trump considers tighter chip restrictions.",
+    "Russia and Ukraine accuse each other of violating a two-day Christmas ceasefire."
   ],
-  "afternoon": "The U.S. and China agreed to extend their trade truce for six months, until July, keeping tariff rates low.",
+  "afternoon": "Thousands of flights have been delayed after a powerful winter storm arrived on the East Coast.",
   "storm": {
-    "start": "2026-12-24T02:00",
-    "end": "2026-12-25T06:00",
-    "text": "Builds Thu 2a-10a, gusts 52 mph Thu 5a; peak Thu 10a at 0.62 in/hr. Eases Thu 1p, rain returns Thu 8p. Snow Fri 3a-6a, up to 0.3 in."
+    "start": "2026-12-24T14:00",
+    "end": "2026-12-25T08:00",
+    "text": "Rain starts strong with gusts 28 mph, then eases to drizzle. Worst at Thu 6p. Gusts 29 mph Thu 10p, temps falling, feels 46F. Snow Fri 5a-8a."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
   "morning_date": "2026-12-24",
-  "news_generated": "2026-12-24T02:00"
+  "news_generated": "2026-12-24T14:00"
 }
