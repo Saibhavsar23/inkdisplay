@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-23",
-  "generated": "2026-12-23T14:05-05:00",
+  "generated": "2026-12-23T20:05-05:00",
   "morning": "Drizzle, high 58F (feels 54F), above normal. Run 2:30-4:30: 57F (feels 52F), wind 15 mph; wear light top.",
   "news": [
-    "Blizzards, a deadly Texas tornado and East Coast rain are complicating Christmas holiday travel.",
-    "High costs mean fewer people are signing up on HealthCare.gov for 2027 plans during open enrollment.",
-    "Trump confirmed a deal to sell a historic property near the White House to his library foundation for $25m."
+    "More than 7,000 flights were delayed nationwide by late Wednesday as snow and rain disrupt Christmas travel.",
+    "Trump confirmed a deal to sell a historic property near the White House to his library foundation for $25m.",
+    "Senate Democrats asked a watchdog to review the integrity of US jobs numbers and census data."
   ],
-  "afternoon": "Blizzards, a deadly Texas tornado and East Coast rain are complicating Christmas holiday travel.",
+  "afternoon": "More than 7,000 flights were delayed nationwide by late Wednesday as snow and rain disrupt Christmas travel.",
   "storm": {
     "start": "2026-12-24T00:00",
     "end": "2026-12-25T07:00",
-    "text": "Rain builds Thu 3a-7a, gusts 55 Thu 8a. Lull Thu 4p-8p. Heaviest Thu 8p-9p, then cools Fri. Rain/snow mix Fri 4a, no snow."
+    "text": "Heaviest Thu 7a, gusts 62 mph Thu 8a. Rain eases then rebuilds Thu 11a-1p, tapers Thu 3p-8p. Snow Fri 3a-6a, then drizzle to 7a."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
   "morning_date": "2026-12-23",
-  "news_generated": "2026-12-23T14:00"
+  "news_generated": "2026-12-23T20:00"
 }
