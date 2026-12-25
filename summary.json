@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-24",
-  "generated": "2026-12-24T14:05-05:00",
+  "generated": "2026-12-24T20:05-05:00",
   "morning": "Rain today, 65F (feels 66F), well above normal 41F. Run 2:30-4:30: drizzle, 64F (feels 62F); shorts, rain shell.",
   "news": [
-    "Thousands of flights have been delayed after a powerful winter storm arrived on the East Coast.",
-    "US and China agree to extend trade truce by six months. Trump considers tighter chip restrictions.",
+    "A powerful winter storm on the East Coast has delayed thousands of holiday flights.",
+    "Flood warnings are in place for coastal areas of the US and Canada, including parts of Connecticut.",
     "Russia and Ukraine accuse each other of violating a two-day Christmas ceasefire."
   ],
-  "afternoon": "Thousands of flights have been delayed after a powerful winter storm arrived on the East Coast.",
+  "afternoon": "A powerful winter storm on the East Coast has delayed thousands of holiday flights.",
   "storm": {
-    "start": "2026-12-24T14:00",
+    "start": "2026-12-24T20:00",
     "end": "2026-12-25T08:00",
-    "text": "Rain starts strong with gusts 28 mph, then eases to drizzle. Worst at Thu 6p. Gusts 29 mph Thu 10p, temps falling, feels 46F. Snow Fri 5a-8a."
+    "text": "Gusts to 29 mph Thu 8p, worst rain Thu 9p, easing Thu 10p. Heavy rain again Thu 11p-Fri 2a. Snow mixes in Fri 4a, all snow Fri 6a-8a."
   },
   "normals": {
     "high": 41,
     "low": 26
   },
   "morning_date": "2026-12-24",
-  "news_generated": "2026-12-24T14:00"
+  "news_generated": "2026-12-24T20:00"
 }
