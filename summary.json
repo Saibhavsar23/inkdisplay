@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-25",
-  "generated": "2026-12-25T14:05-05:00",
+  "generated": "2026-12-25T20:05-05:00",
   "morning": "Snow today, high 52F (feels 48F). Run 2:30-4:30: overcast, 34F (feels 22F); wear windproof layers, gloves.",
   "news": [
-    "Storms left over 200,000 without power and disrupted Christmas Day travel; the northeast was hardest hit.",
+    "US storms leave thousands without power and more than 2,700 flights delayed, 400 cancelled on Christmas Day.",
     "Trump says he will sign a bill restricting China's access to advanced computing chips.",
-    "The U.S. and China extended their trade truce for six months."
+    "Russia launches missile attack on Kyiv after Christmas ceasefire expires, with explosions reported."
   ],
-  "afternoon": "Storms left over 200,000 without power and disrupted Christmas Day travel; the northeast was hardest hit.",
+  "afternoon": "US storms leave thousands without power and more than 2,700 flights delayed, 400 cancelled on Christmas Day.",
   "storm": {
-    "start": "2026-12-27T19:00",
-    "end": "2026-12-28T17:00",
-    "text": "Starts light Sun night, builds after midnight. Worst is Mon 2a-9a, peaking Mon 3a-4a, with gusts 51 mph Mon 6a. Eases Mon midday, drizzle to Mon 5p. No snow."
+    "start": "2026-12-28T01:00",
+    "end": "2026-12-28T18:00",
+    "text": "Drizzle Mon 1a, heavy rain Mon 3a. Worst Mon 5a. Gusts 57 Mon 7a. Eases Mon 10a, heavy again Mon 12p. Drizzle Mon 2p, dry Mon 4p. No snow."
   },
   "normals": {
     "high": 42,
     "low": 27
   },
   "morning_date": "2026-12-25",
-  "news_generated": "2026-12-25T14:00"
+  "news_generated": "2026-12-25T20:00"
 }
