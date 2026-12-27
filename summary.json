@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-26",
-  "generated": "2026-12-26T14:05-05:00",
+  "generated": "2026-12-26T20:05-05:00",
   "morning": "Overcast, 43F (feels 34F). Run 9-11: 34-38F (feels 26-30F), wind 10 mph; wear tights, windbreaker, gloves.",
   "news": [
-    "Storms forced hundreds of flight delays and cancellations, disrupting holiday travel for thousands.",
-    "Serving as President Trump's No. 2 has not cleared Vance's path to 2028, the VP trap.",
+    "Nor'easter could disrupt travel as millions head home after Christmas.",
+    "Russia hit Kyiv with missiles after a Christmas truce ended, knocking out water in large parts of the city.",
     "Leaders across faiths and the political spectrum warn that giving AI legal rights would harm society."
   ],
-  "afternoon": "Storms forced hundreds of flight delays and cancellations, disrupting holiday travel for thousands.",
+  "afternoon": "Nor'easter could disrupt travel as millions head home after Christmas.",
   "storm": {
     "start": "2026-12-28T01:00",
     "end": "2026-12-29T00:00",
-    "text": "Rain builds to its worst Mon 8a-9a, then gusts peak at 52 mph Mon 12p. Mixes to snow Mon 4p-7p, feels 28F. Eases to drizzle after 7p."
+    "text": "Builds fast overnight; worst Mon 9a-1p, gusts 52 mph Mon 11a-1p. Eases Mon 2p, brief snow mix Mon 6p, then drizzle. Feels 29F Mon evening."
   },
   "normals": {
     "high": 42,
     "low": 27
   },
   "morning_date": "2026-12-26",
-  "news_generated": "2026-12-26T14:00"
+  "news_generated": "2026-12-26T20:00"
 }
