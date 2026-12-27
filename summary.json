@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-27",
-  "generated": "2026-12-27T02:05-05:00",
+  "generated": "2026-12-27T14:05-05:00",
   "morning": "Overcast, high 46F (feels 40F). Run 9-11: 39-44F (feels 33-38F), dry; wear tights, long sleeve, gloves.",
   "news": [
-    "UN ambassador Mike Waltz says Cuba's regime is shaky as speculation grows the US may take military action.",
-    "A nor'easter may disrupt post-Christmas travel for millions, arriving nearly three days after earlier storms.",
-    "After a Christmas truce ended, Russia struck Kyiv with missiles, cutting water in large parts of the city."
+    "A powerful nor'easter will bring heavy rain and inland snow to parts of the Mid-Atlantic and Northeast.",
+    "UN ambassador Mike Waltz calls Cuba's regime shaky amid speculation of possible US military action.",
+    "The president now picks the Copyright Office head; some insiders worry it could politicize the office."
   ],
-  "afternoon": "UN ambassador Mike Waltz says Cuba's regime is shaky as speculation grows the US may take military action.",
+  "afternoon": "A powerful nor'easter will bring heavy rain and inland snow to parts of the Mid-Atlantic and Northeast.",
   "storm": {
-    "start": "2026-12-28T01:00",
-    "end": "2026-12-29T01:00",
-    "text": "Builds fast Mon AM, heavy Mon 7a-1p, peaks Mon 8a. Gusts 61 Mon 3p, feels 22F. Brief rain-snow mix Mon 6p, no snow. Eases Mon night."
+    "start": "2026-12-28T00:00",
+    "end": "2026-12-29T05:00",
+    "text": "Gusts 50+ Mon 8a-5p, peak 59 Mon 3p. Heaviest rain Mon 9a. Drizzle and calmer winds Mon night. No snow or ice."
   },
   "normals": {
     "high": 42,
     "low": 27
   },
   "morning_date": "2026-12-27",
-  "news_generated": "2026-12-27T02:00"
+  "news_generated": "2026-12-27T14:00"
 }
