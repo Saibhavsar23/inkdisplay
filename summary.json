@@ -1,23 +1,23 @@
 {
   "version": 1,
-  "date": "2026-12-27",
-  "generated": "2026-12-27T20:05-05:00",
-  "morning": "Overcast, high 46F (feels 40F). Run 9-11: 39-44F (feels 33-38F), dry; wear tights, long sleeve, gloves.",
+  "date": "2026-12-28",
+  "generated": "2026-12-28T02:05-05:00",
+  "morning": "Rain, 41-46F (feels 28-36F). Run 2:30-4:30: 46F (feels 33F), wind 25 mph; wear rain shell, tights, gloves.",
   "news": [
-    "US military is conducting exercises near Cuba, and lawmakers warn Trump not to attack the island.",
-    "Congo's Health Ministry says confirmed Ebola cases have topped 14,000 since May, including 7,066 deaths.",
-    "A powerful nor'easter could disrupt travel as millions head home after Christmas."
+    "Lawmakers warned Trump not to attack Cuba as the US military conducts exercises near the island.",
+    "Trump said he will not sign a bill that tightly limits AI chip exports but will let it move forward.",
+    "Congo's Health Ministry said 14,001 Ebola cases have been recorded since May, including 7,066 deaths."
   ],
-  "afternoon": "US military is conducting exercises near Cuba, and lawmakers warn Trump not to attack the island.",
+  "afternoon": "Lawmakers warned Trump not to attack Cuba as the US military conducts exercises near the island.",
   "storm": {
-    "start": "2026-12-28T00:00",
-    "end": "2026-12-28T19:00",
-    "text": "Steady rain eases Mon 1a-4a, then heavy rain Mon 6a-11a peaks Mon 9a, gusts 55 mph Mon 11a. Lighter Mon 2p-4p, rain again Mon 4p-5p. No snow."
+    "start": "2026-12-28T02:00",
+    "end": "2026-12-29T00:00",
+    "text": "Eases to dry 4a-5a, then rain builds. Worst Mon 12p-4p, gusts peak 60 mph at 12p. Gusts 50+ again Mon 6p-9p. No snow or ice."
   },
   "normals": {
     "high": 42,
     "low": 27
   },
-  "morning_date": "2026-12-27",
-  "news_generated": "2026-12-27T20:00"
+  "morning_date": "2026-12-28",
+  "news_generated": "2026-12-28T02:00"
 }
