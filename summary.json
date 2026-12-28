@@ -1,23 +1,23 @@
 {
   "version": 1,
   "date": "2026-12-28",
-  "generated": "2026-12-28T02:05-05:00",
+  "generated": "2026-12-28T14:05-05:00",
   "morning": "Rain, 41-46F (feels 28-36F). Run 2:30-4:30: 46F (feels 33F), wind 25 mph; wear rain shell, tights, gloves.",
   "news": [
-    "Lawmakers warned Trump not to attack Cuba as the US military conducts exercises near the island.",
-    "Trump said he will not sign a bill that tightly limits AI chip exports but will let it move forward.",
-    "Congo's Health Ministry said 14,001 Ebola cases have been recorded since May, including 7,066 deaths."
+    "Trump said the U.S. military destroyed a Cuban drone facility and naval shipyard at Havana's port.",
+    "Trump says he will not sign a bill tightly limiting AI chip exports, but will let it move forward.",
+    "Singapore charged Megaspeed, a data center company, over alleged illegal transfers of Nvidia AI chips."
   ],
-  "afternoon": "Lawmakers warned Trump not to attack Cuba as the US military conducts exercises near the island.",
+  "afternoon": "Trump said the U.S. military destroyed a Cuban drone facility and naval shipyard at Havana's port.",
   "storm": {
-    "start": "2026-12-28T02:00",
-    "end": "2026-12-29T00:00",
-    "text": "Eases to dry 4a-5a, then rain builds. Worst Mon 12p-4p, gusts peak 60 mph at 12p. Gusts 50+ again Mon 6p-9p. No snow or ice."
+    "start": "2026-12-28T14:00",
+    "end": "2026-12-29T01:00",
+    "text": "Heaviest at Mon 2p with gusts 54 mph, easing to drizzle by Mon 3p. Brief heavier bump Mon 9p, gusts fading to 34 mph. No snow or ice."
   },
   "normals": {
     "high": 42,
     "low": 27
   },
   "morning_date": "2026-12-28",
-  "news_generated": "2026-12-28T02:00"
+  "news_generated": "2026-12-28T14:00"
 }
