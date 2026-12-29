@@ -1,23 +1,19 @@
 {
   "version": 1,
   "date": "2026-12-28",
-  "generated": "2026-12-28T14:05-05:00",
+  "generated": "2026-12-28T20:05-05:00",
   "morning": "Rain, 41-46F (feels 28-36F). Run 2:30-4:30: 46F (feels 33F), wind 25 mph; wear rain shell, tights, gloves.",
   "news": [
-    "Trump said the U.S. military destroyed a Cuban drone facility and naval shipyard at Havana's port.",
-    "Trump says he will not sign a bill tightly limiting AI chip exports, but will let it move forward.",
+    "U.S. forces struck a Cuban navy shipyard, with Trump calling the strikes precision attacks.",
+    "Trump will not sign a bill tightly limiting AI chip exports but will let it move forward anyway.",
     "Singapore charged Megaspeed, a data center company, over alleged illegal transfers of Nvidia AI chips."
   ],
-  "afternoon": "Trump said the U.S. military destroyed a Cuban drone facility and naval shipyard at Havana's port.",
-  "storm": {
-    "start": "2026-12-28T14:00",
-    "end": "2026-12-29T01:00",
-    "text": "Heaviest at Mon 2p with gusts 54 mph, easing to drizzle by Mon 3p. Brief heavier bump Mon 9p, gusts fading to 34 mph. No snow or ice."
-  },
+  "afternoon": "U.S. forces struck a Cuban navy shipyard, with Trump calling the strikes precision attacks.",
+  "storm": null,
   "normals": {
     "high": 42,
     "low": 27
   },
   "morning_date": "2026-12-28",
-  "news_generated": "2026-12-28T14:00"
+  "news_generated": "2026-12-28T20:00"
 }
