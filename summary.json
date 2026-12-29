@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "date": "2026-12-28",
-  "generated": "2026-12-28T20:05-05:00",
-  "morning": "Rain, 41-46F (feels 28-36F). Run 2:30-4:30: 46F (feels 33F), wind 25 mph; wear rain shell, tights, gloves.",
+  "date": "2026-12-29",
+  "generated": "2026-12-29T02:05-05:00",
+  "morning": "Drizzle, 35-43F (feels 26-36F). Run 2:30-4:30: overcast, 41-43F (feels 34-36F); wear layers, a shell, gloves.",
   "news": [
-    "U.S. forces struck a Cuban navy shipyard, with Trump calling the strikes precision attacks.",
-    "Trump will not sign a bill tightly limiting AI chip exports but will let it move forward anyway.",
-    "Singapore charged Megaspeed, a data center company, over alleged illegal transfers of Nvidia AI chips."
+    "The U.S. military struck a Cuban navy shipyard in strikes Trump called precision strikes.",
+    "A powerful East Coast storm killed at least three people Monday and knocked down trees and power lines.",
+    "Democrats push a war powers measure and threaten to curb military funding after Trump's Cuba strikes."
   ],
-  "afternoon": "U.S. forces struck a Cuban navy shipyard, with Trump calling the strikes precision attacks.",
+  "afternoon": "The U.S. military struck a Cuban navy shipyard in strikes Trump called precision strikes.",
   "storm": null,
   "normals": {
     "high": 42,
     "low": 27
   },
-  "morning_date": "2026-12-28",
-  "news_generated": "2026-12-28T20:00"
+  "morning_date": "2026-12-29",
+  "news_generated": "2026-12-29T02:00"
 }
