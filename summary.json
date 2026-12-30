@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "date": "2026-12-29",
-  "generated": "2026-12-29T20:05-05:00",
-  "morning": "Drizzle, 35-43F (feels 26-36F). Run 2:30-4:30: overcast, 41-43F (feels 34-36F); wear layers, a shell, gloves.",
+  "date": "2026-12-30",
+  "generated": "2026-12-30T02:05-05:00",
+  "morning": "Snow, 91% rain chance today, 40F (feels 31F). Run 2:30-4:30: clear, 39F (feels 30F); tights, layers, gloves.",
   "news": [
-    "Trump defended strikes on Cuba as Havana vowed defiance and Cuban Americans had mixed reactions.",
-    "Top Democrats are unsatisfied with the justification for the Cuba strikes and push a war powers measure.",
-    "One dead and five injured in a California Sikh temple shooting; police say it appears isolated."
+    "Democrats push war powers measure after Trump's strikes on Cuba, threatening to curb military funding.",
+    "Monster storms forecast to bring soaking rain and extraordinary snow bear down on California.",
+    "Four dead after storms in US northeast as West Coast braces for severe weather."
   ],
-  "afternoon": "Trump defended strikes on Cuba as Havana vowed defiance and Cuban Americans had mixed reactions.",
+  "afternoon": "Democrats push war powers measure after Trump's strikes on Cuba, threatening to curb military funding.",
   "storm": null,
   "normals": {
-    "high": 42,
+    "high": 41,
     "low": 27
   },
-  "morning_date": "2026-12-29",
-  "news_generated": "2026-12-29T20:00"
+  "morning_date": "2026-12-30",
+  "news_generated": "2026-12-30T02:00"
 }
