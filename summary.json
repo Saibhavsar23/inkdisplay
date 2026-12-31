@@ -1,19 +1,23 @@
 {
   "version": 1,
-  "date": "2026-12-30",
-  "generated": "2026-12-30T20:05-05:00",
-  "morning": "Snow, 91% rain chance today, 40F (feels 31F). Run 2:30-4:30: clear, 39F (feels 30F); tights, layers, gloves.",
+  "date": "2026-12-31",
+  "generated": "2026-12-31T02:05-05:00",
+  "morning": "Overcast, 31-43F (feels 23-35F). Run 2:30-4:30: 41-42F (feels 34-35F), clear; tights, long sleeve, gloves.",
   "news": [
-    "The US launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
-    "A hacker stole code powering Google's Gemini AI after employee credentials were swiped in a cyber attack.",
-    "Millions fewer people now get federal food benefits or Medicaid than last year, as the safety net has shrunk."
+    "US launched strikes on Cuba, and Trump vowed to drive Communism out of our hemisphere.",
+    "Trump signed a law banning Chinese cars from the US market over national security and jobs concerns.",
+    "Hackers stole code for Google's Gemini AI after a Google employee's credentials were swiped."
   ],
-  "afternoon": "The US launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
-  "storm": null,
+  "afternoon": "US launched strikes on Cuba, and Trump vowed to drive Communism out of our hemisphere.",
+  "storm": {
+    "start": "2027-01-02T04:00",
+    "end": "2027-01-02T12:00",
+    "text": "Mixed snow Sat 4a, then drizzle to Sat 10a, heaviest Sat 5a. Brief snow Sat 10a. Gusts peak 16 mph Sat 11a (feels 29F)."
+  },
   "normals": {
     "high": 41,
     "low": 27
   },
-  "morning_date": "2026-12-30",
-  "news_generated": "2026-12-30T20:00"
+  "morning_date": "2026-12-31",
+  "news_generated": "2026-12-31T02:00"
 }
