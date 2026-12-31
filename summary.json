@@ -1,23 +1,19 @@
 {
   "version": 1,
   "date": "2026-12-30",
-  "generated": "2026-12-30T14:05-05:00",
+  "generated": "2026-12-30T20:05-05:00",
   "morning": "Snow, 91% rain chance today, 40F (feels 31F). Run 2:30-4:30: clear, 39F (feels 30F); tights, layers, gloves.",
   "news": [
-    "The U.S. launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
-    "Hackers stole the code behind Google's Gemini AI after employee credentials were swiped in a cyber attack.",
-    "Millions fewer people get federal food benefits or Medicaid than last year under Trump."
+    "The US launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
+    "A hacker stole code powering Google's Gemini AI after employee credentials were swiped in a cyber attack.",
+    "Millions fewer people now get federal food benefits or Medicaid than last year, as the safety net has shrunk."
   ],
-  "afternoon": "The U.S. launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
-  "storm": {
-    "start": "2027-01-02T07:00",
-    "end": "2027-01-02T13:00",
-    "text": "Snow peaks Sat 9a with light wind. Drizzle takes over Sat 11a, gusts to 13 mph by Sat 12p. Temps feel 30F. No snow after."
-  },
+  "afternoon": "The US launched strikes on Cuba, and Trump vowed to drive Communism out of the hemisphere.",
+  "storm": null,
   "normals": {
     "high": 41,
     "low": 27
   },
   "morning_date": "2026-12-30",
-  "news_generated": "2026-12-30T14:00"
+  "news_generated": "2026-12-30T20:00"
 }
