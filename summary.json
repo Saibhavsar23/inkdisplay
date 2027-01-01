@@ -1,23 +1,19 @@
 {
   "version": 1,
   "date": "2027-01-01",
-  "generated": "2027-01-01T02:05-05:00",
+  "generated": "2027-01-01T14:05-05:00",
   "morning": "Overcast, 29-44F (feels 22-38F). Run 2:30-4:30: clear, 42-44F (feels 36-38F); tights, long sleeve, gloves.",
   "news": [
-    "The US raises tariffs on vehicles and auto parts from Canada to 35%.",
-    "Trump signs a law banning Chinese cars from the US market, following national security and jobs concerns.",
-    "California's high court rejects the governor's request to commute hundreds of death row sentences."
+    "Trump raises US auto tariffs on Canada, escalating the trade war.",
+    "Trump says nothing imminent is planned against Iran after reports he was weighing strikes.",
+    "California's high court rejected Governor Newsom's request to commute hundreds of death row sentences."
   ],
-  "afternoon": "The US raises tariffs on vehicles and auto parts from Canada to 35%.",
-  "storm": {
-    "start": "2027-01-02T03:00",
-    "end": "2027-01-02T08:00",
-    "text": "Drizzle Sat 3a, rain-snow mix by Sat 4a, worst at 0.04 in/hr. Light snow Sat 5a-7a, feels 27F. Gusts 16 mph Sat 7a."
-  },
+  "afternoon": "Trump raises US auto tariffs on Canada, escalating the trade war.",
+  "storm": null,
   "normals": {
     "high": 40,
     "low": 27
   },
   "morning_date": "2027-01-01",
-  "news_generated": "2027-01-01T02:00"
+  "news_generated": "2027-01-01T14:00"
 }
