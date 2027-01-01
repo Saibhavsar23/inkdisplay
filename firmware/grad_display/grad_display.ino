@@ -71,6 +71,7 @@ int nwsCount = 0;
 // The next rain/snow event that touches 5 AM-8 PM, from its first to its last wet hour
 struct Storm {
   bool found = false;
+  bool maybe = false;  // it was likely at an earlier refresh, and now there's only a small chance left
   int startDay = 0, startHour = 0, endDay = 0, endHour = 0;  // clock times it starts and stops
   int chance = 0;                  // highest chance, %
   float rain = 0, snow = 0;        // totals, inches
@@ -81,6 +82,11 @@ struct Storm {
   float tempSum = 0;
   int hours = 0;
 };
+
+// The last likely storm shown, kept between refreshes (0 = none). While some chance of it remains
+// the card says "Maybe rain" instead of jumping to dry and back each time the forecast wobbles.
+time_t lastStormStart = 0, lastStormEnd = 0;
+const int SMALL_CHANCE = 20;  // %: below this on every day counts as dry
 
 // When you run: 2:30 PM on school days, 9 AM on weekends (rain is checked for 2 hours from then)
 const int WEEKDAY_RUN_HOUR = 14, WEEKDAY_RUN_MIN = 30;
@@ -104,6 +110,7 @@ struct Weather {
   int tonightLow = NO_DATA, tonightFeels = NO_DATA;  // coldest from now until 7 AM
   Run run[2];                                         // [0] today, [1] tomorrow
   Storm storm;
+  Storm overnight;                        // if no daytime storm: the next one that's only at night
   int weekday = 0;                        // today, 0 = Sunday
   // Local date and time as reported by the weather API (a backup for the time servers)
   int year = 0, month = 0, day = 0, hour = 12, minute = 0;
@@ -292,6 +299,7 @@ void readHourly(JsonObject hourly, Weather &w) {
   float hiT = -1000, loT = 1000, tmrwHiT = -1000;
   String date;
   int day = -1;
+  int lastChance = 0;  // fills gaps in the forecast, as the summary script does
   hourCount = 0;
   forecastStart = "";
   char today[11];
@@ -309,7 +317,8 @@ void readHourly(JsonObject hourly, Weather &w) {
     Hour &h = hours[hourCount++];
     h.day = day;
     h.hour = ts.substring(11, 13).toInt();
-    h.chance = chance[i] | 0;
+    lastChance = chance[i] | lastChance;
+    h.chance = lastChance;
     h.code = code[i] | 0;
     h.amount = total[i] | 0.0f;
     h.rain = (rain[i] | 0.0f) + (showers[i] | 0.0f);
@@ -380,29 +389,50 @@ bool isWet(const Hour &h) {
   return (h.amount > 0 && h.chance >= 30) || h.chance >= 70;
 }
 
+// Part of the last storm shown, with some chance left
+bool isLeftover(const Weather &w, const Hour &h) {
+  if (h.chance < SMALL_CHANCE || !lastStormEnd || forecastTime(w, 0, w.hour) >= lastStormEnd) return false;
+  time_t t = forecastTime(w, h.day, h.hour);
+  return t > lastStormStart - 3 * 3600 && t <= lastStormEnd + 3 * 3600;
+}
+
 // The next wet hour between 5 AM and 8 PM, then stretch back and forward to the whole
 // event, allowing dry gaps of up to 3 hours. Also in scripts/make_summary.py: keep them alike.
+// (The script only looks for likely storms, not the overnight and "maybe" ones below.)
 void findStorm(Weather &w) {
+  w.storm = stormFrom(w, false, false);
+  if (w.storm.found) return;
+  w.overnight = stormFrom(w, true, false);
+  w.storm = stormFrom(w, false, true);
+  // Both: show the "maybe" one only if it's over before the likely overnight one starts
+  const Storm &a = w.storm, &b = w.overnight;
+  if (a.found && b.found && b.startDay * 24 + b.startHour <= a.endDay * 24 + a.endHour) w.storm = Storm();
+}
+
+// anyTime: also storms entirely between 8 PM and 5 AM. leftover: look for what's left of the last one.
+Storm stormFrom(const Weather &w, bool anyTime, bool leftover) {
+  Storm s;
+  auto wet = [&](const Hour &h) { return isWet(h) || (leftover && isLeftover(w, h)); };
   int first = 0;  // first hour that hasn't finished yet
   while (first < hourCount && hours[first].day == 0 && hours[first].hour <= w.hour) first++;
   int trigger = first;
   while (trigger < hourCount &&
-         !(hours[trigger].hour >= 6 && hours[trigger].hour <= 20 && isWet(hours[trigger]))) trigger++;
-  if (trigger >= hourCount) return;
+         !((anyTime || (hours[trigger].hour >= 6 && hours[trigger].hour <= 20)) && wet(hours[trigger]))) trigger++;
+  if (trigger >= hourCount) return s;
 
   int start = trigger, end = trigger, dry = 0;
   for (int k = trigger - 1; k >= first; k--) {
-    if (isWet(hours[k])) { start = k; dry = 0; }
+    if (wet(hours[k])) { start = k; dry = 0; }
     else if (++dry > 3) break;
   }
   dry = 0;
   for (int k = trigger + 1; k < hourCount; k++) {
-    if (isWet(hours[k])) { end = k; dry = 0; }
+    if (wet(hours[k])) { end = k; dry = 0; }
     else if (++dry > 3) break;
   }
 
-  Storm &s = w.storm;
   s.found = true;
+  s.maybe = leftover;
   s.startDay = hours[start].day;
   s.startHour = hours[start].hour - 1;  // the entry covers the hour before
   if (s.startHour < 0) { s.startHour = 23; s.startDay--; }
@@ -412,7 +442,7 @@ void findStorm(Weather &w) {
     const Hour &h = hours[k];
     s.rain += h.rain;  // totals count every hour from start to end, even light ones
     s.snow += h.snow;
-    if (!isWet(h)) continue;
+    if (!wet(h)) continue;
     s.chance = max(s.chance, (int)h.chance);
     s.gust = max(s.gust, (int)lroundf(h.gust));
     if (h.amount > s.peak) {
@@ -426,6 +456,7 @@ void findStorm(Weather &w) {
     if ((h.code >= 71 && h.code <= 77) || h.code == 85 || h.code == 86) s.snowCode = true;
     if (h.temp > -1000) { s.tempSum += h.temp; s.hours++; }
   }
+  return s;
 }
 
 // Air quality for today and tomorrow (Open-Meteo, free). Fills aqi[]; leaves aqCount 0 on failure.
@@ -741,7 +772,7 @@ time_t parseTime(const String &s) {  // "2026-12-23T19:00"
 
 // The AI write-up from summary.json, if it's about the same storm the board found
 String stormTextFor(const Weather &w, const Summary &summary) {
-  if (!w.ok || !w.storm.found || !summary.stormText.length()) return "";
+  if (!w.ok || !w.storm.found || w.storm.maybe || !summary.stormText.length()) return "";
   time_t aiStart = parseTime(summary.stormStart), aiEnd = parseTime(summary.stormEnd);
   time_t start = forecastTime(w, w.storm.startDay, w.storm.startHour);
   time_t end = forecastTime(w, w.storm.endDay, w.storm.endHour);
@@ -1068,6 +1099,63 @@ void drawCountdownPill(long d, int left, int right) {
   }
 }
 
+// Nothing likely in the daytime: say what small chances there are, and only "dry" if it's all dry
+void drawQuietForecast(const Weather &w, int cx, int maxW) {
+  const Storm &n = w.overnight;
+  if (n.found) {
+    drawWeatherIcon(61, false, cx, 104);
+    display.setFont(BODY_B);
+    drawCentered(String(precipType(n)) + " at night", cx, 158);
+    String when = timeLabel(w, n.startDay, n.startHour) + " - " + timeLabel(w, n.endDay, n.endHour);
+    drawFitted(when + ", " + n.chance + "% chance", cx, 186, maxW, BODY, SMALL);
+    return;
+  }
+
+  // Highest chance on each day. An entry covers the hour before it, so midnight's is the day before.
+  int best[FORECAST_DAYS] = {}, top = 0;
+  for (int i = 0; i < hourCount; i++) {
+    const Hour &h = hours[i];
+    if (h.day == 0 && h.hour <= w.hour) continue;
+    int day = h.hour == 0 ? h.day - 1 : h.day;
+    best[day] = max(best[day], (int)h.chance);
+    top = max(top, (int)h.chance);
+  }
+  if (top < SMALL_CHANCE) {
+    drawSun(cx, 106, 12);
+    display.setFont(BODY_B);
+    drawCentered(w.daysAhead >= FORECAST_DAYS ? "Dry all week" : "Dry for now", cx, 158);  // saved forecasts are shorter
+    String days = w.daysAhead > 1 ? (w.daysAhead >= FORECAST_DAYS ? String("every day") : "for the next " + String(w.daysAhead) + " days") : String("today");
+    drawFitted("Under a 20% chance " + days, cx, 186, maxW, BODY, SMALL);
+    return;
+  }
+  drawWeatherIcon(2, true, cx, 104);
+  display.setFont(BODY_B);
+  drawCentered(top < 50 ? "No rain or snow likely" : "Rain or snow possible", cx, 158);
+  // The days with the highest chances, in date order, as many as fit
+  String line;
+  display.setFont(BODY);
+  for (int count = 3; count >= 1; count--) {
+    bool used[FORECAST_DAYS] = {};
+    for (int k = 0; k < count; k++) {
+      int pick = -1;
+      for (int d = 0; d < FORECAST_DAYS; d++) {
+        if (!used[d] && best[d] >= SMALL_CHANCE && (pick < 0 || best[d] > best[pick])) pick = d;
+      }
+      if (pick >= 0) used[pick] = true;
+    }
+    line = top < 50 ? "Small chance: " : "Chance: ";
+    bool any = false;
+    for (int d = 0; d < FORECAST_DAYS; d++) {
+      if (!used[d]) continue;
+      if (any) line += ", ";
+      line += dayLabel(w, d, true) + " " + best[d] + "%";
+      any = true;
+    }
+    if (textWidth(line) <= maxW) break;
+  }
+  drawFitted(line, cx, 186, maxW, BODY, SMALL);
+}
+
 // Right card: the next rain or snow that touches 5 AM-8 PM, from start to finish.
 // Black header with the whole time span; white panel with the numbers and the AI description.
 void drawRainCard(const Weather &w, const String &aiText) {
@@ -1078,12 +1166,7 @@ void drawRainCard(const Weather &w, const String &aiText) {
     drawLeft("Next rain", x, LABEL_Y, maxW, SMALL_B);
     display.setFont(BODY_B);
     if (!w.ok) { drawCentered("No forecast", cx, 130); return; }
-    drawSun(cx, 112, 12);
-    bool week = w.daysAhead >= FORECAST_DAYS;  // a saved forecast may not reach a whole week
-    drawCentered(week ? "Dry all week" : "Dry for now", cx, 164);
-    display.setFont(SMALL);
-    drawCentered(w.daysAhead > 1 ? "No rain or snow in the next " + String(w.daysAhead) + " days"
-                                 : String("No rain or snow today"), cx, 188);
+    drawQuietForecast(w, cx, maxW);
     return;
   }
 
@@ -1096,7 +1179,9 @@ void drawRainCard(const Weather &w, const String &aiText) {
   if (!now && s.startDay == 0) from = String("today ") + fmtHour(s.startHour);
   String to = fmtHour(s.endHour);
   if (s.endDay != s.startDay) to = dayLabel(w, s.endDay, true) + " " + to;
-  String head = String(precipType(s)) + ": " + from + " - " + to;
+  String type = precipType(s);
+  if (s.maybe) { type.toLowerCase(); type = "Maybe " + type; }
+  String head = type + ": " + from + " - " + to;
   display.setTextColor(GxEPD_WHITE);
   display.setFont(BODY_B);
   drawLeft(head, x, HEAD_Y, maxW, textWidth(head) <= maxW ? BODY_B : SMALL_B);
@@ -1106,7 +1191,7 @@ void drawRainCard(const Weather &w, const String &aiText) {
   int length = (s.endDay * 24 + s.endHour) - (s.startDay * 24 + s.startHour);
   String amount = precipAmount(s);
   String facts = String(length) + (length == 1 ? " hour, " : " hours, ") +
-                 (amount.length() ? amount : String("light amounts")) + ", " + s.chance + "% chance";
+                 (amount.length() ? amount : String(s.maybe ? "little or none" : "light amounts")) + ", " + s.chance + "% chance";
   display.setFont(SMALL_B);
   if (textWidth(facts) > maxW) facts.replace("% chance", "%");  // rain + snow: a long line
   display.setFont(BODY_B);
@@ -1114,6 +1199,7 @@ void drawRainCard(const Weather &w, const String &aiText) {
 
   // The AI description, in the biggest font that fits (or plain facts if there's none)
   String text = aiText;
+  if (s.maybe) text = "Less certain than it was earlier. It may stay dry.";
   if (!text.length()) {
     if (s.peak >= 0.02) text = "Heaviest " + dayLabel(w, s.peakDay, true) + " " + fmtHour(s.peakHour) + ".";
     if (s.gust >= 25) text += " Gusts to " + String(s.gust) + " mph.";
@@ -1179,7 +1265,7 @@ String findAlert(const Weather &w, const Summary &summary, const AlertContext &c
   }
 
   // 3. A real storm starting within 12 hours (or going on now)
-  bool stormAlert = s.found && hoursAway <= 12 &&
+  bool stormAlert = s.found && !s.maybe && hoursAway <= 12 &&
                     (s.rain >= ALERT_STORM_RAIN || s.snow >= ALERT_STORM_SNOW || s.thunder || s.ice ||
                      s.gust >= ALERT_GUST);
   if (stormAlert) {
@@ -1440,6 +1526,30 @@ void sleepUntilNextRefresh() {
 }
 
 
+void loadLastStorm() {
+  Preferences prefs;
+  if (!prefs.begin("grad", true)) return;
+  lastStormStart = prefs.getLong64("stormStart", 0);
+  lastStormEnd = prefs.getLong64("stormEnd", 0);
+  prefs.end();
+}
+
+// A likely storm is remembered, a "maybe" one stays remembered, and anything else clears it
+void saveLastStorm(const Weather &w) {
+  if (!w.ok || w.stale || w.storm.maybe) return;
+  time_t start = 0, end = 0;
+  if (w.storm.found) {
+    start = forecastTime(w, w.storm.startDay, w.storm.startHour);
+    end = forecastTime(w, w.storm.endDay, w.storm.endHour);
+  }
+  if (start == lastStormStart && end == lastStormEnd) return;  // spare the flash
+  Preferences prefs;
+  if (!prefs.begin("grad", false)) return;
+  prefs.putLong64("stormStart", start);
+  prefs.putLong64("stormEnd", end);
+  prefs.end();
+}
+
 void setup() {
   Serial.begin(115200);
 
@@ -1466,7 +1576,9 @@ void setup() {
   struct tm now = {};
   bool haveTime = syncTime(now);
   checkForUpdate();  // restarts into the new firmware if there is one
+  loadLastStorm();
   Weather w = fetchWeather(haveTime, now);
+  saveLastStorm(w);
   Summary summary = fetchSummary();
   fetchAirQuality();
   fetchNwsAlerts(w);

@@ -5,6 +5,8 @@ the drawing code in grad_display.ino: if you change one, change the other.
 Usage: python scripts/preview.py [out.png] [--hour H] [--dry]   (needs Pillow)
   --hour H  pretend it's H o'clock (0-23), e.g. 9 for the morning text
   --dry     pretend there's no rain or snow coming
+  --chances 0,26,0,0,0,32,0  pretend there's no storm, only these chances for the 7 days
+  --maybe   show a storm that has become less likely;  --night  show one that's only at night
   --stale T show the "weather update failed" line, with T as when the saved forecast is from
   --alert T show the alert banner with text T (the board works out its own alerts)
 """
@@ -377,14 +379,40 @@ def grad_cap(x, cy):
     S.fill_rect(x + 21, cy + 5, 4, 4, WHITE)
 
 
+def quiet_forecast(w, cx, max_w):
+    n = w.get("overnight")
+    if n:
+        draw_icon(61, False, cx, 104)
+        S.set_font("InterBodyBold"); draw_centered(f"{n['type']} at night", cx, 158)
+        t = lambda d, h: fmt_hour(h) if d == 0 else f"{day_label(w, d, True)} {fmt_hour(h)}"
+        draw_fitted(f"{t(n['start_day'], n['start_hour'])} - {t(n['end_day'], n['end_hour'])}, {n['chance']}% chance",
+                    cx, 186, max_w, "InterBody", "InterSmall")
+        return
+    best = w["chances"]
+    top = max(best)
+    if top < 20:
+        draw_sun(cx, 106, 12)
+        S.set_font("InterBodyBold"); draw_centered("Dry all week", cx, 158)
+        draw_fitted("Under a 20% chance every day", cx, 186, max_w, "InterBody", "InterSmall")
+        return
+    draw_icon(2, True, cx, 104)
+    S.set_font("InterBodyBold")
+    draw_centered("No rain or snow likely" if top < 50 else "Rain or snow possible", cx, 158)
+    S.set_font("InterBody")
+    for count in (3, 2, 1):
+        picks = sorted(sorted((d for d in range(7) if best[d] >= 20), key=lambda d: -best[d])[:count])
+        line = ("Small chance: " if top < 50 else "Chance: ") + ", ".join(f"{day_label(w, d, True)} {best[d]}%" for d in picks)
+        if S.width(line) <= max_w: break
+    draw_fitted(line, cx, 186, max_w, "InterBody", "InterSmall")
+
+
 def rain_card(w, ai_text):
     x, max_w, cx = RAIN_X + PAD, RAIN_W - 2 * PAD, RAIN_X + RAIN_W // 2
     s = w["storm"]
     if not s:
         draw_card(RAIN_X, RAIN_W)
         draw_left("Next rain", x, LABEL_Y, max_w, "InterSmallBold")
-        S.set_font("InterBodyBold"); draw_sun(cx, 112, 12); draw_centered("Dry all week", cx, 164)
-        S.set_font("InterSmall"); draw_centered("No rain or snow in the next 7 days", cx, 188)
+        quiet_forecast(w, cx, max_w)
         return
     S.fill_round_rect(RAIN_X, CARD_Y, RAIN_W, CARD_H, CARD_R, BLACK)
     S.fill_round_rect(RAIN_X + 2, CARD_Y + BAND_H, RAIN_W - 4, CARD_H - BAND_H - 2, CARD_R - 2, WHITE)
@@ -393,12 +421,14 @@ def rain_card(w, ai_text):
                              else f"{day_label(w, s['start_day'], True)} {fmt_hour(s['start_hour'])}")
     to = fmt_hour(s["end_hour"])
     if s["end_day"] != s["start_day"]: to = f"{day_label(w, s['end_day'], True)} {to}"
-    head = f"{s['type']}: {frm} - {to}"
+    maybe = s.get("maybe")
+    if maybe: ai_text = "Less certain than it was earlier. It may stay dry."
+    head = f"{'Maybe ' + s['type'].lower() if maybe else s['type']}: {frm} - {to}"
     S.set_color(WHITE); S.set_font("InterBodyBold")
     draw_left(head, x, HEAD_Y, max_w, "InterBodyBold" if S.width(head) <= max_w else "InterSmallBold")
     S.set_color(BLACK)
     length = (s["end_day"] * 24 + s["end_hour"]) - (s["start_day"] * 24 + s["start_hour"])
-    facts = f"{length} {'hour' if length == 1 else 'hours'}, {s['amount'] or 'light amounts'}, {s['chance']}% chance"
+    facts = f"{length} {'hour' if length == 1 else 'hours'}, {s['amount'] or ('little or none' if maybe else 'light amounts')}, {s['chance']}% chance"
     S.set_font("InterSmallBold")
     if S.width(facts) > max_w: facts = facts.replace("% chance", "%")
     S.set_font("InterBodyBold")
@@ -439,6 +469,12 @@ def weather_from_forecast(cfg, hour_override):
          "run_code": h["weather_code"][tmrw[pair[1]]],
          "run_chance": max(h["precipitation_probability"][tmrw[k]] or 0 for k in rest),
          "hour": now.hour, "weekday": (now.weekday() + 1) % 7, "storm": None}
+    w["chances"] = [0] * 7  # highest chance per day; each entry covers the hour before it
+    for i, t in enumerate(h["time"]):
+        t = datetime.fromisoformat(t)
+        if t > now.replace(minute=0):
+            day = ((t - timedelta(hours=1)).date() - now.date()).days
+            w["chances"][day] = max(w["chances"][day], h["precipitation_probability"][i] or 0)
     e = m.find_event(d)
     if e:
         start = datetime.fromisoformat(e["start"]); end = datetime.fromisoformat(e["end"])
@@ -487,7 +523,12 @@ def main():
     cfg = json.loads((ROOT / "config.json").read_text())
     summary = json.loads((ROOT / "summary.json").read_text())
     w, now = weather_from_forecast(cfg, hour)
-    if "--dry" in args: w["storm"] = None
+    if "--dry" in args: w["storm"], w["chances"] = None, [0] * 7
+    if "--chances" in args:
+        w["storm"], w["chances"] = None, [int(c) for c in args[args.index("--chances") + 1].split(",")]
+    sample = {"type": "Rain or snow", "start_day": 1, "start_hour": 4, "end_day": 1, "end_hour": 8, "chance": 26, "amount": ""}
+    if "--maybe" in args: w["storm"] = {**sample, "maybe": True}
+    if "--night" in args: w["storm"], w["overnight"] = None, {**sample, "type": "Rain & snow", "start_hour": 21, "end_day": 2, "end_hour": 4, "chance": 80}
     S = Screen()
 
     date = f"{now:%A, %B} {now.day}"
