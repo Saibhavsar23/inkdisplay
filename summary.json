@@ -1,19 +1,19 @@
 {
   "version": 1,
   "date": "2027-01-01",
-  "generated": "2027-01-01T14:05-05:00",
+  "generated": "2027-01-01T20:05-05:00",
   "morning": "Overcast, 29-44F (feels 22-38F). Run 2:30-4:30: clear, 42-44F (feels 36-38F); tights, long sleeve, gloves.",
   "news": [
-    "Trump raises US auto tariffs on Canada, escalating the trade war.",
-    "Trump says nothing imminent is planned against Iran after reports he was weighing strikes.",
-    "California's high court rejected Governor Newsom's request to commute hundreds of death row sentences."
+    "The U.S. and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
+    "Trump raised U.S. auto tariffs on Canada in an escalation of the trade war.",
+    "US strikes targeted a Cuban naval shipyard in Havana; Cuba says its drones were for defensive use."
   ],
-  "afternoon": "Trump raises US auto tariffs on Canada, escalating the trade war.",
+  "afternoon": "The U.S. and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
   "storm": null,
   "normals": {
     "high": 40,
     "low": 27
   },
   "morning_date": "2027-01-01",
-  "news_generated": "2027-01-01T14:00"
+  "news_generated": "2027-01-01T20:00"
 }
