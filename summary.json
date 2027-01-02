@@ -1,19 +1,23 @@
 {
   "version": 1,
-  "date": "2027-01-01",
-  "generated": "2027-01-01T20:05-05:00",
-  "morning": "Overcast, 29-44F (feels 22-38F). Run 2:30-4:30: clear, 42-44F (feels 36-38F); tights, long sleeve, gloves.",
+  "date": "2027-01-02",
+  "generated": "2027-01-02T02:05-05:00",
+  "morning": "Snow today, 30-38F (feels 20-28F). Run 9-11: 32-33F (feels 23-24F); wear tights, windbreaker, gloves.",
   "news": [
-    "The U.S. and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
-    "Trump raised U.S. auto tariffs on Canada in an escalation of the trade war.",
-    "US strikes targeted a Cuban naval shipyard in Havana; Cuba says its drones were for defensive use."
+    "The US and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
+    "Havana showed journalists damage from U.S. strikes; Cuba says drones targeted were for defensive use.",
+    "A New Year's storm flooded southern California, causing mudslides, as blinding snow fell in the mountains."
   ],
-  "afternoon": "The U.S. and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
-  "storm": null,
+  "afternoon": "The US and Israel launched new strikes against Iran on Friday, prompting Iranian attacks in response.",
+  "storm": {
+    "start": "2027-01-02T06:00",
+    "end": "2027-01-02T08:00",
+    "text": "Snow peaks Sat 7 AM, the worst stretch, with gusts to 19 mph. Temps hold 31-32F, feels like 23F."
+  },
   "normals": {
     "high": 40,
-    "low": 27
+    "low": 26
   },
-  "morning_date": "2027-01-01",
-  "news_generated": "2027-01-01T20:00"
+  "morning_date": "2027-01-02",
+  "news_generated": "2027-01-02T02:00"
 }
